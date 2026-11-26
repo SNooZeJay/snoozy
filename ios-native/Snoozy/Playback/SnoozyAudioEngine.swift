@@ -265,7 +265,12 @@ public final class SnoozyAudioEngine {
             return pausedPosition
         }
         let elapsed = Double(playerTime.sampleTime) / playerTime.sampleRate
-        return min(activeDuration, max(0.0, activeStartSeconds + elapsed))
+        let position = min(activeDuration, max(0.0, activeStartSeconds + elapsed))
+        // lastRenderTime is nil once the engine stops, and a route change stops
+        // it before recovery runs. Keep the fallback fresh so recovery resumes
+        // at the current position instead of the start of the file.
+        pausedPosition = position
+        return position
     }
 
     public func latestMeterReadings() -> AudioMeterReadings {
@@ -481,6 +486,9 @@ public final class SnoozyAudioEngine {
         let target = min(max(0.0, position), max(0.0, activeDuration - 0.05))
         activeStartSeconds = target
         pausedPosition = target
+        // During a crossfade the file was on the other node, which may carry a
+        // different sample rate. Reconnect before scheduling it here.
+        connectOutput(of: activePlayer, for: file.processingFormat)
         activeToken = schedule(file, on: activePlayer, from: target)
         activePlayer.volume = Float(masterVolume)
         varispeed.rate = rate
