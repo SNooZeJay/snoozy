@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.10"
     MARKETING_VERSION: "3.4.1"
-    CURRENT_PROJECT_VERSION: "21"
+    CURRENT_PROJECT_VERSION: "22"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -30,7 +30,7 @@ targets:
       properties:
         CFBundleDisplayName: Snoozy
         CFBundleShortVersionString: "3.4.1"
-        CFBundleVersion: "21"
+        CFBundleVersion: "22"
         CFBundleIcons:
           CFBundlePrimaryIcon:
             CFBundleIconFiles:
@@ -58,6 +58,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.snoozy.app
         PRODUCT_NAME: Snoozy
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: Snoozy/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
