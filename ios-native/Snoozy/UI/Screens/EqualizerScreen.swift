@@ -10,6 +10,7 @@ public struct EqualizerScreen: View {
     @State private var gains: [Double]
     @State private var preamp: Double
     @State private var customPresets: [EqualizerPreset]
+    @State private var selectedPresetId: String?
     @State private var pendingAction: PresetAction? = nil
     @State private var presetName: String = ""
     @State private var showNameAlert: Bool = false
@@ -36,10 +37,16 @@ public struct EqualizerScreen: View {
         self.playback = playback
         self.theme = theme
         let prefs = repository.preferences
+        let initialGains = EqualizerLogic.sanitizedGains(prefs.equalizerBandGains)
+        let initialCustom = prefs.equalizerCustomPresets
         _enabled = State(initialValue: prefs.equalizerEnabled)
-        _gains = State(initialValue: EqualizerLogic.sanitizedGains(prefs.equalizerBandGains))
+        _gains = State(initialValue: initialGains)
         _preamp = State(initialValue: EqualizerLogic.sanitizedPreamp(prefs.equalizerPreampDb))
-        _customPresets = State(initialValue: prefs.equalizerCustomPresets)
+        _customPresets = State(initialValue: initialCustom)
+        _selectedPresetId = State(initialValue: EqualizerLogic.preset(
+            matching: initialGains,
+            in: initialCustom + EqualizerPreset.builtInPresets
+        )?.id)
     }
 
     public var body: some View {
@@ -95,6 +102,7 @@ public struct EqualizerScreen: View {
                 Button("Delete", role: .destructive) {
                     if let id = pendingDeleteId {
                         customPresets = EqualizerLogic.deleting(customPresets, id: id)
+                        selectedPresetId = nil
                         persist()
                     }
                     pendingDeleteId = nil
@@ -152,6 +160,7 @@ public struct EqualizerScreen: View {
                                 get: { gains[index] },
                                 set: { value in
                                     gains[index] = value
+                                    selectedPresetId = nil
                                     applyPreview()
                                 }
                             ),
@@ -329,6 +338,7 @@ public struct EqualizerScreen: View {
     private func presetButton(_ preset: EqualizerPreset) -> some View {
         Button {
             gains = EqualizerLogic.sanitizedGains(preset.gainsDb)
+            selectedPresetId = preset.id
             applyPreview()
             persist()
         } label: {
@@ -344,10 +354,15 @@ public struct EqualizerScreen: View {
     // MARK: - State helpers
 
     private var matchedPreset: EqualizerPreset? {
-        EqualizerLogic.preset(
-            matching: gains,
-            in: EqualizerPreset.builtInPresets + customPresets
-        )
+        if let selectedPresetId,
+           let selected = allPresets.first(where: { $0.id == selectedPresetId }) {
+            return selected
+        }
+        return EqualizerLogic.preset(matching: gains, in: allPresets)
+    }
+
+    private var allPresets: [EqualizerPreset] {
+        customPresets + EqualizerPreset.builtInPresets
     }
 
     private var matchedCustomPreset: EqualizerPreset? {
@@ -388,8 +403,15 @@ public struct EqualizerScreen: View {
                 name: presetName,
                 gainsDb: gains
             )
+            let savedName = EqualizerLogic.normalizedPresetName(presetName)
+            if !savedName.isEmpty {
+                selectedPresetId = customPresets.first {
+                    $0.name.caseInsensitiveCompare(savedName) == .orderedSame
+                }?.id
+            }
         case .some(.rename(let id)):
             customPresets = EqualizerLogic.renaming(customPresets, id: id, to: presetName)
+            selectedPresetId = id
         case .none:
             break
         }
@@ -400,6 +422,7 @@ public struct EqualizerScreen: View {
     private func reset() {
         gains = EqualizerLogic.sanitizedGains([])
         preamp = 0.0
+        selectedPresetId = nil
         applyPreview()
         persist()
     }
