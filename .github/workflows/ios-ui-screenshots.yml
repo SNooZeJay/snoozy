@@ -2,6 +2,12 @@ name: iOS UI Screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "maintenance/**"
+    paths:
+      - "ios-native/**"
+      - ".github/workflows/ios-ui-screenshots.yml"
 
 permissions:
   contents: read
