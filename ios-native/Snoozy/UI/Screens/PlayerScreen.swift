@@ -270,16 +270,10 @@ public struct PlayerScreen: View {
                     theme: theme
                 )
                 .shadow(
-                    color: playback.activePalette.primary.opacity(playback.isPlaying ? 0.28 : 0.12),
-                    radius: playback.isPlaying ? 16 : 8,
+                    color: Color.black.opacity(playback.isPlaying ? 0.42 : 0.24),
+                    radius: playback.isPlaying ? 18 : 10,
                     x: 0,
                     y: playback.isPlaying ? 10 : 5
-                )
-                .shadow(
-                    color: Color.black.opacity(playback.isPlaying ? 0.50 : 0.26),
-                    radius: playback.isPlaying ? 20 : 8,
-                    x: 0,
-                    y: playback.isPlaying ? 10 : 4
                 )
                 .scaleEffect(playback.isPlaying ? 1.015 : 0.86)
                 .animation(.spring(response: 0.44, dampingFraction: 0.74), value: playback.isPlaying)
@@ -353,9 +347,9 @@ public struct PlayerScreen: View {
                             Image(systemName: isFav ? "star.fill" : "star")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(isFav ? theme.accent : .white)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .liquidGlassSurface(
-                                    cornerRadius: 18,
+                                    cornerRadius: 22,
                                     glassMode: repository.preferences.glassMode,
                                     refractionIntensity: repository.preferences.refractionIntensity,
                                     tintColor: isFav ? theme.accent : .white,
@@ -412,9 +406,9 @@ public struct PlayerScreen: View {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(isFav ? theme.accent : .white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .liquidGlassSurface(
-                        cornerRadius: 17,
+                        cornerRadius: 22,
                         glassMode: repository.preferences.glassMode,
                         refractionIntensity: repository.preferences.refractionIntensity,
                         tintColor: isFav ? theme.accent : .white,
@@ -500,9 +494,9 @@ public struct PlayerScreen: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .liquidGlassSurface(
-                    cornerRadius: 18,
+                    cornerRadius: 22,
                     glassMode: repository.preferences.glassMode,
                     refractionIntensity: repository.preferences.refractionIntensity,
                     tintColor: .white,
@@ -551,6 +545,7 @@ public struct PlayerScreen: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
+                .frame(minHeight: 36)
                 .liquidGlassSurface(cornerRadius: 10, glassMode: repository.preferences.glassMode, tintColor: .white, variant: .ultraClear)
 
                 Button("+0.5s") {
@@ -560,6 +555,7 @@ public struct PlayerScreen: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
+                .frame(minHeight: 36)
                 .liquidGlassSurface(cornerRadius: 10, glassMode: repository.preferences.glassMode, tintColor: .white, variant: .ultraClear)
 
                 if abs(offset) >= 0.05 {
@@ -782,7 +778,7 @@ public struct PlayerScreen: View {
                                     Image(systemName: "chevron.up")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(Color.white.opacity(0.65))
-                                        .frame(width: 30, height: 34)
+                                        .frame(width: 38, height: 44)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -794,7 +790,7 @@ public struct PlayerScreen: View {
                                     Image(systemName: "chevron.down")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(Color.white.opacity(0.65))
-                                        .frame(width: 30, height: 34)
+                                        .frame(width: 38, height: 44)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -805,7 +801,7 @@ public struct PlayerScreen: View {
                                 Image(systemName: "minus.circle.fill")
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(Color.white.opacity(0.55))
-                                    .frame(width: 32, height: 34)
+                                    .frame(width: 38, height: 44)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1007,7 +1003,7 @@ public struct PlayerScreen: View {
                     Image(systemName: "quote.bubble.fill")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(mode == .lyrics ? theme.accentInk : Color.white.opacity(0.78))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                         .background(
                             Group {
                                 if mode == .lyrics {
@@ -1027,7 +1023,7 @@ public struct PlayerScreen: View {
                         tintColor: UIColor.white.withAlphaComponent(0.78),
                         activeTintColor: UIColor(theme.accent)
                     )
-                    .frame(width: 44, height: 36)
+                    .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Audio output")
 
@@ -1051,7 +1047,7 @@ public struct PlayerScreen: View {
                     Text(String(format: "%.2gx", playback.playbackRate))
                         .font(SnoozyTypography.caption(12, bold: true))
                         .foregroundStyle(abs(playback.playbackRate - 1.0) > 0.01 ? theme.accent : Color.white.opacity(0.75))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Playback speed")
 
@@ -1064,7 +1060,7 @@ public struct PlayerScreen: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(repository.preferences.equalizerEnabled ? theme.accent : Color.white.opacity(0.78))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Equalizer")
@@ -1081,7 +1077,7 @@ public struct PlayerScreen: View {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(mode == .queue ? theme.accentInk : Color.white.opacity(0.78))
-                            .frame(width: 44, height: 36)
+                            .frame(width: 44, height: 44)
                             .background(
                                 Group {
                                     if mode == .queue {

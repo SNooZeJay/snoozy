@@ -1,0 +1,75 @@
+name: iOS UI Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Capture simulator screenshots
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      # Liquid Glass symbols need the iOS 26 SDK. The macos-15 image ships
+      # Xcode 26 alongside a default Xcode 16, so select it explicitly.
+      - name: Select Xcode 26
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26.*.app | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        working-directory: ios-native
+        run: xcodegen generate
+
+      - name: Build for iOS Simulator
+        working-directory: ios-native
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project Snoozy.xcodeproj \
+            -scheme Snoozy \
+            -sdk iphonesimulator \
+            -derivedDataPath build/SimDerivedData \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild-sim.log
+
+      - name: Install, launch, and screenshot
+        working-directory: ios-native
+        run: |
+          set -e
+          SIM_UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name == "iPhone 17")][0].udid')
+          if [ -z "$SIM_UDID" ] || [ "$SIM_UDID" = "null" ]; then
+            echo "::error::No iPhone 17 simulator is available on this runner"
+            exit 1
+          fi
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          APP_PATH=$(find build/SimDerivedData/Build/Products -name 'Snoozy.app' -type d -maxdepth 4 | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::Snoozy.app not found in simulator build products"
+            exit 1
+          fi
+          xcrun simctl install "$SIM_UDID" "$APP_PATH"
+          xcrun simctl launch "$SIM_UDID" com.snoozy.app
+          sleep 8
+          mkdir -p screenshots
+          xcrun simctl io "$SIM_UDID" screenshot screenshots/01-home.png
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-screenshots
+          path: ios-native/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14

@@ -484,12 +484,17 @@ public struct RootScaffoldView: View {
                         Button {
                             selectTabWithSpring(tab)
                         } label: {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 19, weight: isFocused ? .bold : .medium))
-                                .scaleEffect(1.0 + CGFloat(proximity) * 0.10)
-                                .foregroundStyle(isFocused ? theme.accentInk : theme.ink.opacity(0.64 + 0.28 * proximity))
-                                .frame(width: slotWidth, height: pillHeight)
-                                .contentShape(Rectangle())
+                            VStack(spacing: 2) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 17, weight: isFocused ? .bold : .medium))
+                                Text(tab.label)
+                                    .font(SnoozyTypography.caption(9, bold: isFocused))
+                                    .lineLimit(1)
+                            }
+                            .scaleEffect(1.0 + CGFloat(proximity) * 0.06)
+                            .foregroundStyle(isFocused ? theme.accentInk : theme.ink.opacity(0.60 + 0.28 * proximity))
+                            .frame(width: slotWidth, height: pillHeight)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(tab.label)
@@ -566,9 +571,9 @@ public struct RootScaffoldView: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(theme.isDark ? 0.42 : 0.68),
-                            Color.white.opacity(theme.isDark ? 0.08 : 0.18),
-                            Color.white.opacity(theme.isDark ? 0.20 : 0.36)
+                            Color.white.opacity(theme.isDark ? 0.24 : 0.40),
+                            Color.white.opacity(theme.isDark ? 0.05 : 0.10),
+                            Color.white.opacity(theme.isDark ? 0.12 : 0.20)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -577,8 +582,7 @@ public struct RootScaffoldView: View {
                 )
                 .allowsHitTesting(false)
         )
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.38 : 0.15), radius: 18, x: 0, y: 8)
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.20 : 0.08), radius: 5, x: 0, y: 2)
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.12), radius: 16, x: 0, y: 7)
     }
 
     private func glidingIndicatorCapsule(width: CGFloat, height: CGFloat) -> some View {

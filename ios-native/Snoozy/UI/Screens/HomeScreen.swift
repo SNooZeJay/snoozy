@@ -167,11 +167,13 @@ public struct HomeScreen: View {
             }
         }
         .padding(16)
-        .liquidGlassSurface(
-            cornerRadius: 22,
-            glassMode: repository.preferences.glassMode,
-            refractionIntensity: repository.preferences.refractionIntensity,
-            tintColor: theme.accent
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(theme.isDark ? 0.08 : 0.22), lineWidth: 0.6)
         )
     }
 
@@ -223,11 +225,13 @@ public struct HomeScreen: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-        .liquidGlassSurface(
-            cornerRadius: 24,
-            glassMode: repository.preferences.glassMode,
-            refractionIntensity: repository.preferences.refractionIntensity,
-            tintColor: theme.accent
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(theme.isDark ? 0.08 : 0.22), lineWidth: 0.6)
         )
     }
 
@@ -645,7 +649,7 @@ public struct HomeScreen: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(theme.inkMuted)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
         }

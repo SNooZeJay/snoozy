@@ -82,29 +82,25 @@ public struct SnoozyMiniPlayerView: View {
                             tintColor: UIColor(theme.ink.opacity(0.88)),
                             activeTintColor: UIColor(theme.accent)
                         )
-                        .frame(width: 40, height: pillHeight)
+                        .frame(width: 44, height: pillHeight)
                     }
                     .accessibilityLabel("Audio output")
-
-                    controlDivider
 
                     Button(action: onToggleFavorite) {
                         Image(systemName: isFavorite ? "star.fill" : "star")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(isFavorite ? theme.accent : theme.ink.opacity(0.88))
-                            .frame(width: 40, height: pillHeight)
+                            .foregroundStyle(isFavorite ? theme.accent : theme.ink.opacity(0.70))
+                            .frame(width: 44, height: pillHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidGlassInteractiveBounceStyle(scale: 0.88))
                     .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
 
-                    controlDivider
-
                     Button(action: onTogglePlay) {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 19, weight: .bold))
                             .foregroundStyle(theme.ink)
-                            .frame(width: 40, height: pillHeight)
+                            .frame(width: 44, height: pillHeight)
                             .contentShape(Rectangle())
                             .contentTransition(.symbolEffect(.replace))
                     }
@@ -114,8 +110,8 @@ public struct SnoozyMiniPlayerView: View {
                     Button(action: onNext) {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(theme.ink.opacity(0.88))
-                            .frame(width: 40, height: pillHeight)
+                            .foregroundStyle(theme.ink.opacity(0.70))
+                            .frame(width: 44, height: pillHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidGlassInteractiveBounceStyle(scale: 0.88))
@@ -144,7 +140,7 @@ public struct SnoozyMiniPlayerView: View {
                 }
                 .frame(height: 2.0)
             }
-            .padding(.horizontal, pillHeight * 0.48)
+            .padding(.horizontal, 14)
             .padding(.bottom, 2.5)
             .allowsHitTesting(false)
         }
@@ -162,9 +158,9 @@ public struct SnoozyMiniPlayerView: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(theme.isDark ? 0.42 : 0.68),
-                            Color.white.opacity(theme.isDark ? 0.08 : 0.18),
-                            Color.white.opacity(theme.isDark ? 0.20 : 0.36)
+                            Color.white.opacity(theme.isDark ? 0.24 : 0.40),
+                            Color.white.opacity(theme.isDark ? 0.05 : 0.10),
+                            Color.white.opacity(theme.isDark ? 0.12 : 0.20)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -173,8 +169,7 @@ public struct SnoozyMiniPlayerView: View {
                 )
                 .allowsHitTesting(false)
         )
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.38 : 0.15), radius: 18, x: 0, y: 8)
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.20 : 0.08), radius: 5, x: 0, y: 2)
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.12), radius: 16, x: 0, y: 7)
         .snoozyHorizontalScrollZone(id: "mini-player-pill")
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
@@ -213,11 +208,4 @@ public struct SnoozyMiniPlayerView: View {
         }
     }
 
-    private var controlDivider: some View {
-        Rectangle()
-            .fill(theme.ink.opacity(theme.isDark ? 0.18 : 0.14))
-            .frame(width: 0.5, height: 18)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
 }
