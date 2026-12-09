@@ -3,6 +3,7 @@ import SwiftUI
 public struct SettingsScreen: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     public let theme: SnoozyThemeColors
     public let onImportFiles: () -> Void
     public let onImportFolder: () -> Void
@@ -10,6 +11,7 @@ public struct SettingsScreen: View {
     @State private var showClearHistoryAlert: Bool = false
     @State private var showErrorLogSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var showClearStreamCacheAlert: Bool = false
     @State private var crossfadeDraft: Double? = nil
     @Environment(\.snoozyLayout) private var layout
 
@@ -30,6 +32,7 @@ public struct SettingsScreen: View {
                 }
 
                 playbackSection(prefs: prefs)
+                streamingSection(prefs: prefs)
                 librarySection(prefs: prefs)
                 appearanceSection(prefs: prefs)
                 audioAndEffectsSection(prefs: prefs)
@@ -62,6 +65,17 @@ public struct SettingsScreen: View {
                 playback: playback,
                 theme: theme
             )
+        }
+        .alert("Clear Stream Cache?", isPresented: $showClearStreamCacheAlert) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear", role: .destructive) {
+                streaming.clearStreamCache()
+            }
+        } message: {
+            Text("Removes downloaded online tracks. Your local library and saved playlists are untouched.")
+        }
+        .task {
+            streaming.refreshCacheSize()
         }
     }
 
@@ -242,7 +256,173 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 2. Library
+    // MARK: - 2. Streaming
+
+    private func streamingSection(prefs: SnoozyPreferences) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Streaming", icon: "antenna.radiowaves.left.and.right")
+
+            SnoozyGroupedCard(theme: theme, preferences: prefs) {
+                streamingToggle(
+                    title: "YouTube Music",
+                    subtitle: "Free full tracks. No account, no API key, no ads.",
+                    isOn: Binding(
+                        get: { prefs.youtubeEnabled },
+                        set: { enabled in repository.updatePreferences { $0.youtubeEnabled = enabled } }
+                    )
+                )
+
+                rowDivider
+
+                streamingToggle(
+                    title: "Audius",
+                    subtitle: "Free full tracks. No account, no key, no ads.",
+                    isOn: Binding(
+                        get: { prefs.audiusEnabled },
+                        set: { enabled in repository.updatePreferences { $0.audiusEnabled = enabled } }
+                    )
+                )
+
+                rowDivider
+
+                streamingToggle(
+                    title: "Apple Previews",
+                    subtitle: "30-second iTunes previews with Apple Music links.",
+                    isOn: Binding(
+                        get: { prefs.applePreviewsEnabled },
+                        set: { enabled in repository.updatePreferences { $0.applePreviewsEnabled = enabled } }
+                    )
+                )
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Explicit Content")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text("Filters online results only. Your local files stay untouched.")
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(ExplicitContentFilter.allCases, id: \.self) { filter in
+                            Button {
+                                repository.updatePreferences { $0.explicitContentFilter = filter }
+                            } label: {
+                                HStack {
+                                    Text(filter.label)
+                                    if prefs.explicitContentFilter == filter {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(prefs.explicitContentFilter.label)
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream Cache")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text(cacheSizeLabel(streaming.cacheSizeBytes))
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Menu {
+                        ForEach([256, 512, 1024, 2048], id: \.self) { megabytes in
+                            Button {
+                                repository.updatePreferences { $0.streamCacheLimitMB = megabytes }
+                                streaming.applyCacheLimit()
+                            } label: {
+                                HStack {
+                                    Text("\(megabytes) MB")
+                                    if prefs.streamCacheLimitMB == megabytes {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(prefs.streamCacheLimitMB) MB")
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                Button {
+                    showClearStreamCacheAlert = true
+                } label: {
+                    HStack {
+                        Text("Clear Stream Cache")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.danger)
+                        Spacer()
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(theme.danger)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("YouTube Music and Audius stream full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file. Apple previews are 30 seconds.")
+                .font(SnoozyTypography.caption(11))
+                .foregroundStyle(theme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func streamingToggle(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(SnoozyTypography.body(15, bold: true))
+                    .foregroundStyle(theme.ink)
+                Text(subtitle)
+                    .font(SnoozyTypography.caption(11))
+                    .foregroundStyle(theme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(theme.accent)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 58)
+    }
+
+    private func cacheSizeLabel(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    // MARK: - 3. Library
 
     private func librarySection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -427,7 +607,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 3. Appearance
+    // MARK: - 4. Appearance
 
     private func appearanceSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -519,7 +699,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 4. Audio & Effects
+    // MARK: - 5. Audio & Effects
 
     private func audioAndEffectsSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -608,7 +788,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 5. Storage
+    // MARK: - 6. Storage
 
     private func storageSection(prefs: SnoozyPreferences) -> some View {
         let totalListeningSeconds = repository.listeningSessions.reduce(Int64(0)) { $0 + $1.durationSeconds }
@@ -645,7 +825,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 6. About Snoozy
+    // MARK: - 7. About Snoozy
 
     private func aboutSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -657,7 +837,7 @@ public struct SettingsScreen: View {
                     value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.4.1",
                     showDivider: false
                 )
-                statRow(label: "Mode", value: "100% Offline Local Player", showDivider: true)
+                statRow(label: "Mode", value: "Local Library + Free Streaming", showDivider: true)
 
                 rowDivider
 

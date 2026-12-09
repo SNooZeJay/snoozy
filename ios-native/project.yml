@@ -15,6 +15,11 @@ settings:
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
+packages:
+  YouTubeKit:
+    url: https://github.com/alexeichhorn/YouTubeKit
+    from: "0.4.11"
+
 targets:
   Snoozy:
     type: application
@@ -25,6 +30,8 @@ targets:
         excludes:
           - "**/*.md"
       - path: Snoozy/Resources/Assets.xcassets
+    dependencies:
+      - package: YouTubeKit
     info:
       path: Snoozy/Info.plist
       properties:

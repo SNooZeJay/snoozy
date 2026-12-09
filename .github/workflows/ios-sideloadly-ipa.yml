@@ -12,6 +12,7 @@ on:
       - main
       - master
       - "release/**"
+      - "maintenance/**"
 
 permissions:
   contents: write
@@ -33,6 +34,19 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios-native
         run: xcodegen generate
+
+      - name: Test (SnoozyTests)
+        working-directory: ios-native
+        run: |
+          set -o pipefail
+          mkdir -p build
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin); ids=[dev['udid'] for devs in d['devices'].values() for dev in devs if dev.get('isAvailable') and 'iPhone' in dev.get('name','')]; print(ids[0] if ids else '')")
+          if [ -z "$SIM_ID" ]; then echo "::error::No available iPhone simulator found"; exit 1; fi
+          xcodebuild test \
+            -project Snoozy.xcodeproj \
+            -scheme Snoozy \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild-test.log
 
       - name: Build unsigned Release .app for iOS (arm64)
         working-directory: ios-native

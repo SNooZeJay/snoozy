@@ -25,8 +25,14 @@ public final class PlaybackController: NSObject, ObservableObject {
     @Published public private(set) var activePalette: ArtworkPalette = .emeraldDefault
     public private(set) var audioLevels: AudioReactiveLevels = .zero
     @Published public var playbackError: String? = nil
+    @Published public private(set) var isBuffering: Bool = false
 
     private let audioEngine: SnoozyAudioEngine
+    private let streamCache: StreamCache?
+    /// Resolves an expiring provider stream URL on demand. Queue tracks carry
+    /// metadata only; the payload URL is fetched the moment playback starts.
+    private let streamResolver: (@Sendable (Track) async throws -> URL)?
+    private var remoteLoadID = UUID()
     private var progressTimer: Timer? = nil
     private var automixTimer: Timer? = nil
     private var isAutomixTransitioning: Bool = false
@@ -44,8 +50,14 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var notificationTokens: [NSObjectProtocol] = []
     private var cancellables = Set<AnyCancellable>()
 
-    public init(repository: LibraryRepository) {
+    public init(
+        repository: LibraryRepository,
+        streamCache: StreamCache? = nil,
+        streamResolver: (@Sendable (Track) async throws -> URL)? = nil
+    ) {
         self.repository = repository
+        self.streamCache = streamCache
+        self.streamResolver = streamResolver
         self.audioEngine = SnoozyAudioEngine()
         super.init()
         audioEngine.onTrackFinished = { [weak self] in
@@ -155,6 +167,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     public func togglePlayback() {
         triggerHaptic(.light)
+        if isBuffering { return }
         if isPlaying {
             pause()
             return
@@ -330,6 +343,8 @@ public final class PlaybackController: NSObject, ObservableObject {
         automixTimer = nil
         isAutomixTransitioning = false
         preloadedNextTrackId = nil
+        isBuffering = false
+        remoteLoadID = UUID()
         audioEngine.stop()
         activeTrack = nil
         isPlaying = false
@@ -449,6 +464,12 @@ public final class PlaybackController: NSObject, ObservableObject {
         isAutomixTransitioning = false
         preloadedNextTrackId = nil
         audioLevels = .zero
+        remoteLoadID = UUID()
+
+        if track.isRemote {
+            prepareRemoteTrack(track, seekTo: seconds, autoPlay: autoPlay)
+            return
+        }
 
         let url = repository.fileURL(for: track)
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -459,6 +480,77 @@ public final class PlaybackController: NSObject, ObservableObject {
             return
         }
 
+        startPlayer(with: url, track: track, seekTo: seconds, autoPlay: autoPlay)
+    }
+
+    /// Remote clips are cached to disk first, then handed to the same audio
+    /// engine as a local file. A newer selection invalidates the pending load.
+    /// YouTube Music resolves its stream URL here, lazily, because the URL
+    /// expires; the download itself is keyed by `onlineCacheKey`.
+    private func prepareRemoteTrack(_ track: Track, seekTo seconds: Double, autoPlay: Bool) {
+        guard let streamCache else {
+            playbackError = "Streaming is not configured in this build."
+            isPlaying = false
+            isBuffering = false
+            return
+        }
+
+        audioEngine.stop()
+        isPlaying = false
+        playbackError = nil
+        durationSeconds = track.duration
+        positionSeconds = 0.0
+
+        // A cached download skips both the network and the extraction pass.
+        if let cached = streamCache.cachedFileURL(
+            for: track.streamURL,
+            identifier: track.onlineCacheKey
+        ) {
+            startPlayer(with: cached, track: track, seekTo: seconds, autoPlay: autoPlay)
+            return
+        }
+
+        isBuffering = true
+        let loadID = UUID()
+        remoteLoadID = loadID
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let remoteURL: URL
+                if let direct = track.streamURL {
+                    remoteURL = direct
+                } else if let resolver = self.streamResolver {
+                    remoteURL = try await resolver(track)
+                } else {
+                    throw StreamingError.notConfigured("This track needs a stream resolver.")
+                }
+
+                let fileURL = try await streamCache.localFile(
+                    for: remoteURL,
+                    identifier: track.onlineCacheKey
+                )
+                await MainActor.run {
+                    guard let self,
+                          self.remoteLoadID == loadID,
+                          self.activeTrack?.id == track.id
+                    else { return }
+                    self.isBuffering = false
+                    self.startPlayer(with: fileURL, track: track, seekTo: seconds, autoPlay: autoPlay)
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self, self.remoteLoadID == loadID else { return }
+                    self.isBuffering = false
+                    self.isPlaying = false
+                    let msg = "Unable to stream \"\(track.title)\": \(error.localizedDescription)"
+                    self.playbackError = msg
+                    self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
+                }
+            }
+        }
+    }
+
+    private func startPlayer(with url: URL, track: Track, seekTo seconds: Double, autoPlay: Bool) {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
             if autoPlay {
@@ -482,15 +574,29 @@ public final class PlaybackController: NSObject, ObservableObject {
             } else {
                 isPlaying = false
             }
+            isBuffering = false
             refreshAutomixPreparation()
             updateNowPlayingInfo()
         } catch {
             let msg = "Unable to play \"\(track.title)\": \(error.localizedDescription)"
             playbackError = msg
             isPlaying = false
+            isBuffering = false
             audioLevels = .zero
             repository.logError(category: "AudioEngine", message: msg, trackId: track.id)
         }
+    }
+
+    private func resolvedLocalURL(for track: Track) -> URL? {
+        if track.isRemote {
+            guard let streamCache else { return nil }
+            return streamCache.cachedFileURL(
+                for: track.streamURL,
+                identifier: track.onlineCacheKey
+            )
+        }
+        let url = repository.fileURL(for: track)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     private func loadAuxiliaryTrackData(for track: Track) {
@@ -636,8 +742,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
         let nextTrack = queueTracks[plan.nextIndex]
         if preloadedNextTrackId != nextTrack.id || !audioEngine.hasPreparedNextTrack {
-            let url = repository.fileURL(for: nextTrack)
-            guard FileManager.default.fileExists(atPath: url.path),
+            guard let url = resolvedLocalURL(for: nextTrack),
                   (try? audioEngine.preloadNext(url: url)) != nil
             else {
                 audioEngine.cancelPreload()
@@ -679,8 +784,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     private func performAutomix(plan: AutomixPlan) {
         guard queueTracks.indices.contains(plan.nextIndex) else { return }
         let nextTrack = queueTracks[plan.nextIndex]
-        let nextURL = repository.fileURL(for: nextTrack)
-        guard FileManager.default.fileExists(atPath: nextURL.path) else {
+        guard let nextURL = resolvedLocalURL(for: nextTrack) else {
             jumpToQueueIndex(plan.nextIndex, autoPlay: true)
             return
         }
@@ -1094,10 +1198,18 @@ public final class PlaybackController: NSObject, ObservableObject {
                     return
                 }
                 let byId = Dictionary(uniqueKeysWithValues: updatedTracks.map { ($0.id, $0) })
-                self.originalQueueTracks = self.originalQueueTracks.compactMap { byId[$0.id] }
-                self.queueTracks = self.queueTracks.compactMap { byId[$0.id] }
+                // Remote queue items are not part of the scanned library; keep
+                // them while pruning local entries that no longer exist.
+                self.originalQueueTracks = self.originalQueueTracks.filter { $0.isRemote || byId[$0.id] != nil }
+                self.queueTracks = self.queueTracks.filter { $0.isRemote || byId[$0.id] != nil }
 
                 guard let current = self.activeTrack else { return }
+                if current.isRemote {
+                    if let newIdx = self.queueTracks.firstIndex(where: { $0.id == current.id }) {
+                        self.queueIndex = newIdx
+                    }
+                    return
+                }
                 if let refreshed = byId[current.id] {
                     let artworkChanged = (current.artworkPath != refreshed.artworkPath)
                     let lyricsChanged = self.activeLyricsOverride != self.repository.lyricsOverride(for: refreshed.id)

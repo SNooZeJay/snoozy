@@ -80,6 +80,7 @@ public struct SnoozyTrackRowView: View {
                             ZStack(alignment: .bottomTrailing) {
                                 SnoozyArtworkView(
                                     artworkPath: track.artworkPath,
+                                    remoteArtworkURL: track.remoteArtworkURL,
                                     size: 48,
                                     cornerRadius: 10,
                                     theme: theme

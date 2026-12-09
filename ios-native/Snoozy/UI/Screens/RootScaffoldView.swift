@@ -75,6 +75,7 @@ public enum NavigationDestination: Hashable {
 public struct RootScaffoldView: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     @Environment(\.colorScheme) private var systemColorScheme
     @Namespace private var artworkNamespace
 
@@ -103,9 +104,10 @@ public struct RootScaffoldView: View {
             || showFolderImporter
     }
 
-    public init(repository: LibraryRepository, playback: PlaybackController) {
+    public init(repository: LibraryRepository, playback: PlaybackController, streaming: StreamingService) {
         self.repository = repository
         self.playback = playback
+        self.streaming = streaming
     }
 
     private var isDarkEffective: Bool {
@@ -330,6 +332,7 @@ public struct RootScaffoldView: View {
             SearchScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 theme: theme,
                 onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
                 onOpenArtist: { navPath.append(NavigationDestination.artist($0)) },
@@ -347,6 +350,7 @@ public struct RootScaffoldView: View {
             SettingsScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 theme: theme,
                 onImportFiles: { showFileImporter = true },
                 onImportFolder: { showFolderImporter = true }

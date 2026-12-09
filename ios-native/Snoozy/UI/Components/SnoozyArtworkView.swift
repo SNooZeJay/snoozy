@@ -288,6 +288,7 @@ public struct SnoozySoundWaveView: View {
 
 public struct SnoozyArtworkView: View {
     public let artworkPath: String?
+    public let remoteArtworkURL: URL?
     public let size: CGFloat?
     public let cornerRadius: CGFloat
     public let theme: SnoozyThemeColors
@@ -295,12 +296,14 @@ public struct SnoozyArtworkView: View {
 
     public init(
         artworkPath: String?,
+        remoteArtworkURL: URL? = nil,
         size: CGFloat? = 48,
         cornerRadius: CGFloat = 14,
         theme: SnoozyThemeColors,
         placeholderSymbol: String = "music.note"
     ) {
         self.artworkPath = artworkPath
+        self.remoteArtworkURL = remoteArtworkURL
         self.size = size
         self.cornerRadius = cornerRadius
         self.theme = theme
@@ -317,36 +320,33 @@ public struct SnoozyArtworkView: View {
                     .interpolation(.high)
                     .antialiased(true)
                     .scaledToFill()
-            } else if placeholderSymbol == "music.note", let brandImage = SnoozyBrandAssetLoader.loadBrandLogoImage() {
-                Image(uiImage: brandImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.01, green: 0.04, blue: 0.08),
-                            Color(red: 0.04, green: 0.20, blue: 0.16),
-                            Color(red: 0.10, green: 0.42, blue: 0.32)
-                        ],
-                        startPoint: .bottomLeading,
-                        endPoint: .topTrailing
-                    )
-                    Image(systemName: placeholderSymbol)
-                        .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [
-                                    theme.accentInk,
-                                    theme.accent
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+            } else if let remoteArtworkURL {
+                AsyncImage(
+                    url: remoteArtworkURL,
+                    transaction: Transaction(animation: .easeOut(duration: 0.18))
+                ) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .interpolation(.high)
+                            .antialiased(true)
+                            .scaledToFill()
+                    case .empty:
+                        placeholder
+                            .overlay(
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(theme.accentInk)
                             )
-                        )
+                    case .failure:
+                        placeholder
+                    @unknown default:
+                        placeholder
+                    }
                 }
+            } else {
+                placeholder
             }
         }
         .frame(width: size, height: size)
@@ -364,6 +364,41 @@ public struct SnoozyArtworkView: View {
                 lineWidth: 0.8
             )
         )
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        if placeholderSymbol == "music.note", let brandImage = SnoozyBrandAssetLoader.loadBrandLogoImage() {
+            Image(uiImage: brandImage)
+                .resizable()
+                .interpolation(.high)
+                .antialiased(true)
+                .scaledToFill()
+        } else {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.01, green: 0.04, blue: 0.08),
+                        Color(red: 0.04, green: 0.20, blue: 0.16),
+                        Color(red: 0.10, green: 0.42, blue: 0.32)
+                    ],
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
+                )
+                Image(systemName: placeholderSymbol)
+                    .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                theme.accentInk,
+                                theme.accent
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+        }
     }
 }
 

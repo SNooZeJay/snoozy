@@ -5,6 +5,7 @@ import UIKit
 public struct SnoozyApp: App {
     @StateObject private var repository: LibraryRepository
     @StateObject private var playback: PlaybackController
+    @StateObject private var streaming: StreamingService
     @State private var foregroundScanThrottle = ForegroundScanThrottle()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -17,14 +18,30 @@ public struct SnoozyApp: App {
 
         let store = SnoozyStore()
         let repo = LibraryRepository(store: store)
-        let pb = PlaybackController(repository: repo)
+        let streamCache = StreamCache(
+            directory: store.artworkCacheURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("StreamCache", isDirectory: true)
+        )
+        let pb = PlaybackController(
+            repository: repo,
+            streamCache: streamCache,
+            streamResolver: { track in
+                try await YouTubeMusicProvider.streamURL(for: track)
+            }
+        )
+        let streamingService = StreamingService(
+            repository: repo,
+            cache: streamCache
+        )
         _repository = StateObject(wrappedValue: repo)
         _playback = StateObject(wrappedValue: pb)
+        _streaming = StateObject(wrappedValue: streamingService)
     }
 
     public var body: some Scene {
         WindowGroup {
-            RootScaffoldView(repository: repository, playback: playback)
+            RootScaffoldView(repository: repository, playback: playback, streaming: streaming)
                 .task {
                     await repository.seedShowcaseLibraryIfNeeded()
                     await repository.scanLibrary()

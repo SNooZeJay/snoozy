@@ -1,5 +1,85 @@
 import Foundation
 
+public enum MusicPlaybackKind: String, Codable, Sendable {
+    case fullStream
+    case previewStream
+    case externalApp
+}
+
+public enum MusicProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
+    case youTube
+    case audius
+    case applePreview
+    case spotify
+
+    /// Spotify stays decodable for saved libraries but is no longer offered:
+    /// in-app audio would require DRM circumvention, so it is not a free source.
+    public static var allCases: [MusicProviderID] {
+        [.youTube, .audius, .applePreview]
+    }
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .audius: return "Audius"
+        case .applePreview: return "Apple Previews"
+        case .spotify: return "Spotify"
+        case .youTube: return "YouTube Music"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .audius: return "Audius"
+        case .applePreview: return "Preview"
+        case .spotify: return "Spotify"
+        case .youTube: return "YT Music"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .audius: return "waveform.circle.fill"
+        case .applePreview: return "applelogo"
+        case .spotify: return "dot.radiowaves.left.and.right"
+        case .youTube: return "play.rectangle.fill"
+        }
+    }
+
+    public var playbackKind: MusicPlaybackKind {
+        switch self {
+        case .audius, .youTube: return .fullStream
+        case .applePreview: return .previewStream
+        case .spotify: return .externalApp
+        }
+    }
+
+    /// Providers that hand back metadata first and resolve an expiring stream
+    /// URL on play. YouTube Music is the only one today.
+    public var resolvesStreamsOnDemand: Bool {
+        self == .youTube
+    }
+
+    public var accessSummary: String {
+        switch self {
+        case .audius: return "Free full tracks. No account."
+        case .applePreview: return "30-second Apple Music previews."
+        case .spotify: return "Official account and Spotify app."
+        case .youTube: return "Free YouTube Music streaming. No account, no API key."
+        }
+    }
+
+    public var orderIndex: Int {
+        switch self {
+        case .youTube: return 0
+        case .audius: return 1
+        case .applePreview: return 2
+        case .spotify: return 3
+        }
+    }
+}
+
 public struct Track: Identifiable, Codable, Equatable, Hashable, Sendable {
     public let id: String
     public var title: String
@@ -16,6 +96,18 @@ public struct Track: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var relativePath: String
     public var artworkPath: String?
     public var addedAt: Int64
+    // Online playback metadata. Every field is optional so older saved libraries
+    // keep decoding without a migration.
+    public var onlineProvider: MusicProviderID?
+    public var streamURLString: String?
+    public var artworkURLString: String?
+    public var externalURLString: String?
+    public var isPreviewStream: Bool?
+    public var isLiveStream: Bool?
+    /// Provider-native identifier (`videoId` for YouTube Music). Lets the player
+    /// resolve a fresh stream URL after the previous one expires.
+    public var onlineID: String?
+    public var isExplicitStream: Bool?
 
     public init(
         id: String,
@@ -32,7 +124,15 @@ public struct Track: Identifiable, Codable, Equatable, Hashable, Sendable {
         duration: Double,
         relativePath: String,
         artworkPath: String? = nil,
-        addedAt: Int64
+        addedAt: Int64,
+        onlineProvider: MusicProviderID? = nil,
+        streamURLString: String? = nil,
+        artworkURLString: String? = nil,
+        externalURLString: String? = nil,
+        isPreviewStream: Bool? = nil,
+        isLiveStream: Bool? = nil,
+        onlineID: String? = nil,
+        isExplicitStream: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -49,6 +149,14 @@ public struct Track: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.relativePath = relativePath
         self.artworkPath = artworkPath
         self.addedAt = addedAt
+        self.onlineProvider = onlineProvider
+        self.streamURLString = streamURLString
+        self.artworkURLString = artworkURLString
+        self.externalURLString = externalURLString
+        self.isPreviewStream = isPreviewStream
+        self.isLiveStream = isLiveStream
+        self.onlineID = onlineID
+        self.isExplicitStream = isExplicitStream
     }
 
     public var albumKey: String {
@@ -66,12 +174,63 @@ public struct Track: Identifiable, Codable, Equatable, Hashable, Sendable {
         return parts.dropLast().joined(separator: "/")
     }
 
+    public var isRemote: Bool {
+        onlineProvider != nil
+    }
+
+    public var isLive: Bool {
+        isLiveStream == true
+    }
+
+    public var isPreview: Bool {
+        isPreviewStream == true
+    }
+
+    public var isExplicit: Bool {
+        isExplicitStream == true
+    }
+
+    /// Stable cache identity. YouTube stream URLs rotate, so the downloaded
+    /// file must be keyed by provider ID (`youTube:<videoID>`), not the URL.
+    public var onlineCacheKey: String? {
+        guard let onlineProvider, let onlineID, !onlineID.isEmpty else { return nil }
+        return "\(onlineProvider.rawValue):\(onlineID)"
+    }
+
+    public var isPlayableInApp: Bool {
+        guard isRemote, !isLive else { return false }
+        if onlineProvider?.resolvesStreamsOnDemand == true { return onlineID != nil }
+        return streamURL != nil
+    }
+
+    public var streamURL: URL? {
+        guard let streamURLString else { return nil }
+        return URL(string: streamURLString)
+    }
+
+    public var remoteArtworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+
+    public var externalPageURL: URL? {
+        guard let externalURLString else { return nil }
+        return URL(string: externalURLString)
+    }
+
+    public var onlineProviderLabel: String? {
+        onlineProvider?.displayName
+    }
+
     public var audioFormatBadge: String {
+        if isPreview { return "PREVIEW" }
+        if isRemote { return "STREAM" }
         let ext = (relativePath as NSString).pathExtension.uppercased()
         return ext.isEmpty ? "AUDIO" : ext
     }
 
     public var isLosslessFormat: Bool {
+        guard !isRemote else { return false }
         switch audioFormatBadge {
         case "FLAC", "WAV", "ALAC", "AIFF", "AIF", "CAF":
             return true
@@ -466,6 +625,31 @@ public enum MotionMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Content filter for online results. Snoozy only knows an explicit flag from
+/// the provider, so "AI-generated" filtering is not faked here: it needs a tag
+/// source that actually reports it.
+public enum ExplicitContentFilter: String, Codable, CaseIterable, Sendable {
+    case includeAll
+    case sfwOnly
+    case explicitOnly
+
+    public var label: String {
+        switch self {
+        case .includeAll: return "Show Everything"
+        case .sfwOnly: return "SFW Only"
+        case .explicitOnly: return "Explicit Only"
+        }
+    }
+
+    public func allows(explicit: Bool) -> Bool {
+        switch self {
+        case .includeAll: return true
+        case .sfwOnly: return !explicit
+        case .explicitOnly: return explicit
+        }
+    }
+}
+
 public struct SnoozyPreferences: Codable, Equatable, Sendable {
     public var themeMode: ThemeMode
     public var paletteSeed: PaletteSeed
@@ -487,6 +671,12 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
     public var equalizerBandGains: [Double]
     public var equalizerPreampDb: Double
     public var equalizerCustomPresets: [EqualizerPreset]
+    public var audiusEnabled: Bool
+    public var applePreviewsEnabled: Bool
+    public var spotifyEnabled: Bool
+    public var youtubeEnabled: Bool
+    public var explicitContentFilter: ExplicitContentFilter
+    public var streamCacheLimitMB: Int
 
     public init(
         themeMode: ThemeMode = .dark,
@@ -508,7 +698,13 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         equalizerEnabled: Bool = false,
         equalizerBandGains: [Double] = Array(repeating: 0.0, count: EqualizerBands.count),
         equalizerPreampDb: Double = 0.0,
-        equalizerCustomPresets: [EqualizerPreset] = []
+        equalizerCustomPresets: [EqualizerPreset] = [],
+        audiusEnabled: Bool = true,
+        applePreviewsEnabled: Bool = true,
+        spotifyEnabled: Bool = false,
+        youtubeEnabled: Bool = true,
+        explicitContentFilter: ExplicitContentFilter = .includeAll,
+        streamCacheLimitMB: Int = 512
     ) {
         self.themeMode = themeMode
         self.paletteSeed = paletteSeed
@@ -530,6 +726,12 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         self.equalizerBandGains = EqualizerLogic.sanitizedGains(equalizerBandGains)
         self.equalizerPreampDb = EqualizerLogic.sanitizedPreamp(equalizerPreampDb)
         self.equalizerCustomPresets = equalizerCustomPresets
+        self.audiusEnabled = audiusEnabled
+        self.applePreviewsEnabled = applePreviewsEnabled
+        self.spotifyEnabled = spotifyEnabled
+        self.youtubeEnabled = youtubeEnabled
+        self.explicitContentFilter = explicitContentFilter
+        self.streamCacheLimitMB = max(64, streamCacheLimitMB)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -553,6 +755,12 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         case equalizerBandGains
         case equalizerPreampDb
         case equalizerCustomPresets
+        case audiusEnabled
+        case applePreviewsEnabled
+        case spotifyEnabled
+        case youtubeEnabled
+        case explicitContentFilter
+        case streamCacheLimitMB
     }
 
     public init(from decoder: Decoder) throws {
@@ -586,6 +794,18 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
             [EqualizerPreset].self,
             forKey: .equalizerCustomPresets
         ) ?? []
+        self.audiusEnabled = try container.decodeIfPresent(Bool.self, forKey: .audiusEnabled) ?? true
+        self.applePreviewsEnabled = try container.decodeIfPresent(Bool.self, forKey: .applePreviewsEnabled) ?? true
+        self.spotifyEnabled = try container.decodeIfPresent(Bool.self, forKey: .spotifyEnabled) ?? false
+        self.youtubeEnabled = try container.decodeIfPresent(Bool.self, forKey: .youtubeEnabled) ?? true
+        self.explicitContentFilter = try container.decodeIfPresent(
+            ExplicitContentFilter.self,
+            forKey: .explicitContentFilter
+        ) ?? .includeAll
+        self.streamCacheLimitMB = max(
+            64,
+            try container.decodeIfPresent(Int.self, forKey: .streamCacheLimitMB) ?? 512
+        )
     }
 }
 

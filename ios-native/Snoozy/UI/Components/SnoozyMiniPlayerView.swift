@@ -195,6 +195,7 @@ public struct SnoozyMiniPlayerView: View {
         let radius = size * 0.30
         let base = SnoozyArtworkView(
             artworkPath: track.artworkPath,
+            remoteArtworkURL: track.remoteArtworkURL,
             size: size,
             cornerRadius: radius,
             theme: theme

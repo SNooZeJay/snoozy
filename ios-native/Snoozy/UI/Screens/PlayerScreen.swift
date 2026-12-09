@@ -264,6 +264,7 @@ public struct PlayerScreen: View {
 
                 let artView = SnoozyArtworkView(
                     artworkPath: track.artworkPath,
+                    remoteArtworkURL: track.remoteArtworkURL,
                     size: artSize,
                     cornerRadius: max(16, artSize * 0.065),
                     theme: theme

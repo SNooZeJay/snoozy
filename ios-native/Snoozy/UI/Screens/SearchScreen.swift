@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public enum LocalSearchScope: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
@@ -14,6 +15,7 @@ public enum LocalSearchScope: String, CaseIterable, Identifiable, Sendable {
 public struct SearchScreen: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     public let theme: SnoozyThemeColors
     public let onOpenAlbum: (String) -> Void
     public let onOpenArtist: (String) -> Void
@@ -29,6 +31,7 @@ public struct SearchScreen: View {
     public init(
         repository: LibraryRepository,
         playback: PlaybackController,
+        streaming: StreamingService,
         theme: SnoozyThemeColors,
         onOpenAlbum: @escaping (String) -> Void,
         onOpenArtist: @escaping (String) -> Void,
@@ -39,6 +42,7 @@ public struct SearchScreen: View {
     ) {
         self.repository = repository
         self.playback = playback
+        self.streaming = streaming
         self.theme = theme
         self.onOpenAlbum = onOpenAlbum
         self.onOpenArtist = onOpenArtist
@@ -79,11 +83,15 @@ public struct SearchScreen: View {
 
                 if trimmedQuery.isEmpty {
                     recentSearchesView
+                    trendingStreamingSection
                     browseLocalCategoriesSection
-                } else if !hasAnyMatches {
-                    emptySearchResultsView
                 } else {
                     searchResultsContent
+                    onlineStreamingResultsSection
+                    onlineProviderNotices
+                    if !hasAnyMatches && !streaming.isSearching && streaming.sections.isEmpty {
+                        emptySearchResultsView
+                    }
                 }
             }
             .padding(.horizontal, layout.horizontalPadding)
@@ -91,6 +99,9 @@ public struct SearchScreen: View {
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
         .toolbar(.hidden, for: .navigationBar)
+        .task(id: trimmedQuery) {
+            await runOnlineSearch()
+        }
     }
 
     private var headerRow: some View {
@@ -102,7 +113,7 @@ public struct SearchScreen: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
-                Text("Instant offline search across \(SnoozyFormat.countLabel(repository.tracks.count, "song", "songs"))")
+                Text("Offline library and free streaming, \(SnoozyFormat.countLabel(repository.tracks.count, "song", "songs")) local")
                     .font(SnoozyTypography.footnote(12))
                     .foregroundStyle(theme.inkMuted)
                     .lineLimit(1)
@@ -580,6 +591,287 @@ public struct SearchScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Online streaming
+
+    private func runOnlineSearch() async {
+        guard streaming.anyProviderEnabled else { return }
+        if trimmedQuery.isEmpty {
+            await streaming.loadTrendingIfNeeded()
+            return
+        }
+        guard trimmedQuery.count >= 2 else {
+            await streaming.search(query: "")
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        await streaming.search(query: trimmedQuery)
+    }
+
+    @ViewBuilder
+    private var trendingStreamingSection: some View {
+        if repository.preferences.audiusEnabled,
+           streaming.isTrendingLoading || !streaming.trendingTracks.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("Trending on Audius")
+                        .font(SnoozyTypography.title(19))
+                        .foregroundStyle(theme.ink)
+                    Spacer()
+                    Text("FREE FULL TRACKS")
+                        .font(SnoozyTypography.caption(10, bold: true))
+                        .foregroundStyle(theme.accent)
+                }
+
+                if streaming.isTrendingLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(theme.accent)
+                        Text("Loading free tracks…")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .frame(height: 48)
+                    .padding(.horizontal, 4)
+                } else {
+                    SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(streaming.trendingTracks.enumerated()), id: \.element.id) { index, track in
+                                onlineTrackRow(
+                                    track,
+                                    queue: streaming.trendingTracks,
+                                    showTopSeparator: index > 0
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var onlineStreamingResultsSection: some View {
+        if streaming.anyProviderEnabled,
+           !streaming.sections.isEmpty || (streaming.isSearching && streaming.sections.isEmpty) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                    Text("Online")
+                        .font(SnoozyTypography.title(19))
+                        .foregroundStyle(theme.ink)
+                    if streaming.isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(theme.accent)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
+
+                if streaming.isSearching && streaming.sections.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(theme.accent)
+                        Text("Searching free and connected catalogs…")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .frame(height: 48)
+                    .padding(.horizontal, 4)
+                }
+
+                ForEach(streaming.sections) { section in
+                    onlineSectionCard(section: section)
+                }
+
+                Text("YouTube Music and Audius stream full tracks inside Snoozy. Apple previews are 30 seconds. Every provider here is free and ad-free.")
+                    .font(SnoozyTypography.caption(11))
+                    .foregroundStyle(theme.inkMuted)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func onlineSectionCard(section: OnlineTrackSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: section.provider.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                Text(section.title)
+                    .font(SnoozyTypography.headline(15))
+                    .foregroundStyle(theme.inkMuted)
+                Spacer()
+                Text("\(section.tracks.count)")
+                    .font(SnoozyTypography.caption(11, bold: true))
+                    .foregroundStyle(theme.inkFaint)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 4)
+
+            SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(section.tracks.enumerated()), id: \.element.id) { index, track in
+                        onlineTrackRow(
+                            track,
+                            queue: section.tracks,
+                            showTopSeparator: index > 0
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var onlineProviderNotices: some View {
+        if streaming.anyProviderEnabled && !streaming.isSearching {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(MusicProviderID.allCases, id: \.self) { provider in
+                    if let message = onlineIssueMessage(for: provider) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: provider.systemImage)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(theme.inkFaint)
+                            Text("\(provider.displayName): \(message)")
+                                .font(SnoozyTypography.caption(11))
+                                .foregroundStyle(theme.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func onlineIssueMessage(for provider: MusicProviderID) -> String? {
+        guard let state = streaming.providerStates[provider] else { return nil }
+        switch state {
+        case .unavailable(let reason):
+            return reason
+        case .failed(let message):
+            return message
+        case .idle, .loading, .ready:
+            return nil
+        }
+    }
+
+    private func onlineTrackRow(
+        _ track: OnlineTrack,
+        queue: [OnlineTrack],
+        showTopSeparator: Bool
+    ) -> some View {
+        VStack(spacing: 0) {
+            if showTopSeparator {
+                Rectangle()
+                    .fill(Color.white.opacity(theme.isDark ? 0.08 : 0.14))
+                    .frame(height: 0.5)
+                    .padding(.leading, 74)
+            }
+
+            Button {
+                openOnlineTrack(track, queue: queue)
+            } label: {
+                HStack(spacing: 12) {
+                    SnoozyArtworkView(
+                        artworkPath: nil,
+                        remoteArtworkURL: track.artworkURL,
+                        size: 48,
+                        cornerRadius: 10,
+                        theme: theme
+                    )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Text("\(track.artist) · \(track.album)")
+                            .font(SnoozyTypography.footnote(12))
+                            .foregroundStyle(theme.inkMuted)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    VStack(alignment: .trailing, spacing: 3) {
+                        HStack(spacing: 4) {
+                            Image(systemName: track.provider.systemImage)
+                                .font(.system(size: 9, weight: .bold))
+                            Text(track.badgeLabel)
+                                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            if track.isExplicit {
+                                Text("E")
+                                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(theme.inkFaint)
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 0.5)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                            .stroke(theme.inkFaint.opacity(0.55), lineWidth: 0.6)
+                                    )
+                            }
+                        }
+                        .foregroundStyle(theme.accent)
+
+                        if !track.durationLabel.isEmpty {
+                            Text(track.durationLabel)
+                                .font(SnoozyTypography.caption(10))
+                                .foregroundStyle(theme.inkFaint)
+                                .monospacedDigit()
+                        }
+                    }
+
+                    Image(systemName: track.canPlayInApp ? "play.fill" : "arrow.up.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(theme.inkFaint)
+                        .frame(width: 16)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 62)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if track.canPlayInApp {
+                    Button {
+                        playback.playNext(track.asTrack)
+                    } label: {
+                        Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
+                    Button {
+                        playback.addToQueue(track.asTrack)
+                    } label: {
+                        Label("Add to Queue", systemImage: "text.badge.plus")
+                    }
+                }
+                if let externalURL = track.externalURL {
+                    Button {
+                        UIApplication.shared.open(externalURL)
+                    } label: {
+                        Label("Open in \(track.provider.displayName)", systemImage: "arrow.up.right.square")
+                    }
+                }
+            }
+        }
+    }
+
+    private func openOnlineTrack(_ track: OnlineTrack, queue: [OnlineTrack]) {
+        if !trimmedQuery.isEmpty {
+            repository.addRecentSearch(trimmedQuery)
+        }
+        if track.canPlayInApp {
+            let playableQueue = queue.filter(\.canPlayInApp).map(\.asTrack)
+            playback.playTrack(track.asTrack, queue: playableQueue)
+        } else if let externalURL = track.externalURL {
+            UIApplication.shared.open(externalURL)
         }
     }
 
