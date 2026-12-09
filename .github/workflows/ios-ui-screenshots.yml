@@ -61,6 +61,7 @@ jobs:
           fi
           xcrun simctl boot "$SIM_UDID" || true
           xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl ui "$SIM_UDID" appearance dark
           APP_PATH=$(find build/SimDerivedData/Build/Products -name 'Snoozy.app' -type d -maxdepth 4 | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "::error::Snoozy.app not found in simulator build products"

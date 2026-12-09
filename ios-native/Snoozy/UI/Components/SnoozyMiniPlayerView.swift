@@ -59,16 +59,18 @@ public struct SnoozyMiniPlayerView: View {
                         artworkThumbnail(size: thumbSize)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            SnoozyMarqueeText(
-                                track.title,
-                                font: SnoozyTypography.body(15, bold: true),
-                                color: theme.ink
-                            )
-                            SnoozyMarqueeText(
-                                track.artist,
-                                font: SnoozyTypography.footnote(12),
-                                color: theme.inkMuted
-                            )
+                            // Truncation, not marquee: a scrolling title in the
+                            // mini-player competes with the transport controls.
+                            Text(track.title)
+                                .font(SnoozyTypography.body(15, bold: true))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text(track.artist)
+                                .font(SnoozyTypography.footnote(12))
+                                .foregroundStyle(theme.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         Spacer(minLength: 4)
                     }
