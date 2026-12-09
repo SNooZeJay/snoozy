@@ -20,7 +20,7 @@ permissions:
 jobs:
   build-unsigned-ipa:
     name: Build Unsigned Snoozy.ipa (iPhone 13 mini / arm64)
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,6 +31,14 @@ jobs:
             brew install xcodegen
           fi
 
+      # Liquid Glass symbols need the iOS 26 SDK. The macos-15 image ships
+      # Xcode 26 alongside a default Xcode 16, so select it explicitly.
+      - name: Select Xcode 26
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26.*.app | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
       - name: Generate Xcode project
         working-directory: ios-native
         run: xcodegen generate
@@ -40,8 +48,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build
-          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin); ids=[dev['udid'] for devs in d['devices'].values() for dev in devs if dev.get('isAvailable') and 'iPhone' in dev.get('name','')]; print(ids[0] if ids else '')")
-          if [ -z "$SIM_ID" ]; then echo "::error::No available iPhone simulator found"; exit 1; fi
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin); ids=[dev['udid'] for devs in d['devices'].values() for dev in devs if dev.get('isAvailable') and dev.get('name','') == 'iPhone 17']; print(ids[0] if ids else '')")
+          if [ -z "$SIM_ID" ]; then echo "::error::No iPhone 17 simulator found"; exit 1; fi
           xcodebuild test \
             -project Snoozy.xcodeproj \
             -scheme Snoozy \

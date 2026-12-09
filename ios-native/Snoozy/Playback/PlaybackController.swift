@@ -530,8 +530,7 @@ public final class PlaybackController: NSObject, ObservableObject {
                     identifier: track.onlineCacheKey
                 )
                 await MainActor.run {
-                    guard let self,
-                          self.remoteLoadID == loadID,
+                    guard self.remoteLoadID == loadID,
                           self.activeTrack?.id == track.id
                     else { return }
                     self.isBuffering = false
@@ -539,7 +538,7 @@ public final class PlaybackController: NSObject, ObservableObject {
                 }
             } catch {
                 await MainActor.run {
-                    guard let self, self.remoteLoadID == loadID else { return }
+                    guard self.remoteLoadID == loadID else { return }
                     self.isBuffering = false
                     self.isPlaying = false
                     let msg = "Unable to stream \"\(track.title)\": \(error.localizedDescription)"
