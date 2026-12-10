@@ -547,7 +547,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         guard let resolver = streamResolver else {
             throw StreamingError.notConfigured("This track needs a stream resolver.")
         }
-        return try await StreamResolutionTimeout.run(after: .seconds(20)) {
+        return try await StreamResolutionTimeout.run(after: .seconds(45)) {
             try await Task.detached { try await resolver(track) }.value
         }
     }

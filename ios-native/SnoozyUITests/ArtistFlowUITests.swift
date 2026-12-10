@@ -48,9 +48,20 @@ final class ArtistFlowUITests: XCTestCase {
         playButton.tap()
 
         let pauseButton = app.buttons["Pause"].firstMatch
-        XCTAssertTrue(
-            pauseButton.waitForExistence(timeout: 120),
-            "Playback did not start after pressing Play on the artist profile"
-        )
+        if pauseButton.waitForExistence(timeout: 120) {
+            return
+        }
+
+        // Surface the app's own playback error (shown on Home) in the
+        // failure message instead of a bare timeout.
+        let homeButton = app.buttons["Home"].firstMatch
+        if homeButton.exists {
+            homeButton.tap()
+        }
+        let errorText = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS[c] 'Unable' OR label CONTAINS[c] 'Resolving' OR label CONTAINS[c] 'provider'"))
+            .firstMatch
+        let detail = errorText.waitForExistence(timeout: 10) ? errorText.label : "no playback error banner on Home"
+        XCTFail("Playback did not start after pressing Play on the artist profile. Home error: \(detail)")
     }
 }
