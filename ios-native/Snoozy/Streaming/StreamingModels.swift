@@ -163,6 +163,7 @@ public enum StreamingError: LocalizedError, Equatable {
     case cacheMiss
     case downloadTooLarge
     case unsupportedContent
+    case streamResolutionTimedOut
 
     public var errorDescription: String? {
         switch self {
@@ -184,6 +185,8 @@ public enum StreamingError: LocalizedError, Equatable {
             return "That stream is larger than the cache allows."
         case .unsupportedContent:
             return "The download was not audio."
+        case .streamResolutionTimedOut:
+            return "Resolving that stream took too long. Check your connection and try again."
         }
     }
 }

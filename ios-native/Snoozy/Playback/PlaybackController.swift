@@ -33,6 +33,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// metadata only; the payload URL is fetched the moment playback starts.
     private let streamResolver: (@Sendable (Track) async throws -> URL)?
     private var remoteLoadID = UUID()
+    private var prefetchingKeys: Set<String> = []
     private var progressTimer: Timer? = nil
     private var automixTimer: Timer? = nil
     private var isAutomixTransitioning: Bool = false
@@ -516,19 +517,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let remoteURL: URL
-                if let direct = track.streamURL {
-                    remoteURL = direct
-                } else if let resolver = self.streamResolver {
-                    remoteURL = try await resolver(track)
-                } else {
-                    throw StreamingError.notConfigured("This track needs a stream resolver.")
-                }
-
-                let fileURL = try await streamCache.localFile(
-                    for: remoteURL,
-                    identifier: track.onlineCacheKey
-                )
+                let fileURL = try await self.downloadRemoteTrack(track, streamCache: streamCache)
                 await MainActor.run {
                     guard self.remoteLoadID == loadID,
                           self.activeTrack?.id == track.id
@@ -546,6 +535,62 @@ public final class PlaybackController: NSObject, ObservableObject {
                     self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
                 }
             }
+        }
+    }
+
+    /// Runs provider extraction off the main actor behind a timeout, so a
+    /// stuck extraction cannot freeze the UI or buffer forever.
+    private func resolveStreamURL(for track: Track) async throws -> URL {
+        if let direct = track.streamURL {
+            return direct
+        }
+        guard let resolver = streamResolver else {
+            throw StreamingError.notConfigured("This track needs a stream resolver.")
+        }
+        return try await StreamResolutionTimeout.run(after: .seconds(20)) {
+            try await Task.detached { try await resolver(track) }.value
+        }
+    }
+
+    /// Resolves and downloads one remote track, retrying once with a fresh
+    /// URL. Provider URLs expire and CDN answers are transient often enough
+    /// that one retry belongs here instead of failing the tap.
+    private func downloadRemoteTrack(_ track: Track, streamCache: StreamCache) async throws -> URL {
+        var lastError: Error?
+        for _ in 0..<2 {
+            do {
+                let remoteURL = try await resolveStreamURL(for: track)
+                return try await streamCache.localFile(
+                    for: remoteURL,
+                    identifier: track.onlineCacheKey
+                )
+            } catch {
+                lastError = error
+                if let streamingError = error as? StreamingError,
+                   streamingError == .streamResolutionTimedOut {
+                    break
+                }
+            }
+        }
+        throw lastError ?? StreamingError.cacheMiss
+    }
+
+    /// Downloads a queue track in the background so reaching it later does
+    /// not pay the full resolve and download latency again.
+    private func prefetchRemoteTrack(_ track: Track) {
+        guard let streamCache,
+              track.isRemote,
+              resolvedLocalURL(for: track) == nil
+        else { return }
+
+        let key = track.onlineCacheKey ?? track.streamURLString ?? track.id
+        guard !prefetchingKeys.contains(key) else { return }
+        prefetchingKeys.insert(key)
+
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.prefetchingKeys.remove(key) }
+            _ = try? await self.downloadRemoteTrack(track, streamCache: streamCache)
         }
     }
 
@@ -727,6 +772,10 @@ public final class PlaybackController: NSObject, ObservableObject {
         automixTimer?.invalidate()
         automixTimer = nil
 
+        if queueTracks.indices.contains(queueIndex + 1) {
+            prefetchRemoteTrack(queueTracks[queueIndex + 1])
+        }
+
         guard isPlaying,
               !isAutomixTransitioning,
               let plan = currentAutomixPlan,
@@ -744,6 +793,7 @@ public final class PlaybackController: NSObject, ObservableObject {
             guard let url = resolvedLocalURL(for: nextTrack),
                   (try? audioEngine.preloadNext(url: url)) != nil
             else {
+                prefetchRemoteTrack(nextTrack)
                 audioEngine.cancelPreload()
                 preloadedNextTrackId = nil
                 return
@@ -1249,6 +1299,29 @@ public final class PlaybackController: NSObject, ObservableObject {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         case .selection:
             UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+}
+
+/// Races work against a deadline. The first finisher wins and the loser is
+/// cancelled, so a stuck stream extraction surfaces an error instead of
+/// buffering forever.
+enum StreamResolutionTimeout {
+    static func run<T: Sendable>(
+        after duration: Duration,
+        work: @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: duration)
+                throw StreamingError.streamResolutionTimedOut
+            }
+            guard let result = try await group.next() else {
+                throw StreamingError.streamResolutionTimedOut
+            }
+            group.cancelAll()
+            return result
         }
     }
 }

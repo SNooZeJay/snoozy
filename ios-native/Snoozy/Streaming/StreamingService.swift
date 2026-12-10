@@ -64,11 +64,6 @@ public final class StreamingService: ObservableObject {
                 try await AudiusProvider.search(query: trimmed, limit: 25)
             })
         }
-        if prefs.applePreviewsEnabled {
-            jobs.append(ProviderJob(id: .applePreview) {
-                try await ApplePreviewProvider.search(query: trimmed, limit: 25)
-            })
-        }
         if prefs.youtubeEnabled {
             jobs.append(ProviderJob(id: .youTube) {
                 try await YouTubeMusicProvider.search(query: trimmed, limit: 25)
@@ -189,7 +184,7 @@ public final class StreamingService: ObservableObject {
 
     public var anyProviderEnabled: Bool {
         let prefs = repository.preferences
-        return prefs.youtubeEnabled || prefs.audiusEnabled || prefs.applePreviewsEnabled
+        return prefs.youtubeEnabled || prefs.audiusEnabled
     }
 
     public var cacheLimitLabel: String {

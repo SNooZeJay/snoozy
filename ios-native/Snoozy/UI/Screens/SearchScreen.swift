@@ -690,7 +690,7 @@ public struct SearchScreen: View {
                     onlineSectionCard(section: section)
                 }
 
-                Text("YouTube Music and Audius stream full tracks inside Snoozy. Apple previews are 30 seconds. Every provider here is free and ad-free.")
+                Text("YouTube Music and Audius stream full tracks inside Snoozy. Every provider here is free and ad-free.")
                     .font(SnoozyTypography.caption(11))
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)

@@ -172,7 +172,7 @@ public final class StreamCache: @unchecked Sendable {
 
     private func download(_ remoteURL: URL, key: String) async throws -> URL {
         var request = URLRequest(url: remoteURL)
-        request.timeoutInterval = 30
+        request.timeoutInterval = 120
         request.setValue("Snoozy/3.5 (iOS)", forHTTPHeaderField: "User-Agent")
 
         let (tempURL, response) = try await session.download(for: request)

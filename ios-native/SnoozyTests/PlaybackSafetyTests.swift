@@ -60,4 +60,23 @@ final class PlaybackSafetyTests: XCTestCase {
 
         XCTAssertEqual(tracker.listenedMs, 1_000)
     }
+
+    func testStreamResolutionTimeoutFires() async {
+        do {
+            _ = try await StreamResolutionTimeout.run(after: .milliseconds(150)) {
+                try await Task.sleep(for: .seconds(10))
+                return 1
+            }
+            XCTFail("Expected a stream resolution timeout")
+        } catch let error as StreamingError {
+            XCTAssertEqual(error, .streamResolutionTimedOut)
+        } catch {
+            XCTFail("Expected StreamingError, got \(error)")
+        }
+    }
+
+    func testStreamResolutionWithinTimeoutReturnsValue() async throws {
+        let value = try await StreamResolutionTimeout.run(after: .seconds(5)) { 42 }
+        XCTAssertEqual(value, 42)
+    }
 }

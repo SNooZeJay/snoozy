@@ -285,17 +285,6 @@ public struct SettingsScreen: View {
 
                 rowDivider
 
-                streamingToggle(
-                    title: "Apple Previews",
-                    subtitle: "30-second iTunes previews with Apple Music links.",
-                    isOn: Binding(
-                        get: { prefs.applePreviewsEnabled },
-                        set: { enabled in repository.updatePreferences { $0.applePreviewsEnabled = enabled } }
-                    )
-                )
-
-                rowDivider
-
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Explicit Content")
@@ -393,7 +382,7 @@ public struct SettingsScreen: View {
                 .buttonStyle(.plain)
             }
 
-            Text("YouTube Music and Audius stream full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file. Apple previews are 30 seconds.")
+            Text("YouTube Music and Audius stream full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file.")
                 .font(SnoozyTypography.caption(11))
                 .foregroundStyle(theme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
