@@ -799,7 +799,7 @@ public enum YouTubeMusicProvider {
             .filter { $0.includesAudioTrack && $0.fileExtension == .mp4 }
             .min { ($0.videoResolution ?? .max) < ($1.videoResolution ?? .max) }
             ?? streams.filter { $0.includesAudioTrack }.highestAudioBitrateStream()
-        let preferred: Stream?
+        let preferred: YouTubeKit.Stream?
         switch quality {
         case .dataSaver:
             preferred = audio
