@@ -481,4 +481,30 @@ final class YouTubeArtistPageTests: XCTestCase {
         XCTAssertEqual(page.songs.first?.album, "Random Access Memories")
         XCTAssertEqual(page.songs.first?.duration ?? 0, 276, accuracy: 0.001)
     }
+
+    func testTimedLyricsParsesCueRanges() throws {
+        let fixture = """
+        {"contents": {"timedLyricsData": [
+          {"lyricLine": "Morning light", "cueRange": {"startTimeMilliseconds": "0", "endTimeMilliseconds": "4000"}},
+          {"lyricLine": "Second line", "cueRange": {"startTimeMilliseconds": "4000", "endTimeMilliseconds": "8000"}}
+        ]}}
+        """
+        let lyrics = try XCTUnwrap(YouTubeMusicProvider.timedLyrics(from: Data(fixture.utf8)))
+        XCTAssertTrue(lyrics.isSynced)
+        XCTAssertEqual(lyrics.lines.count, 2)
+        XCTAssertEqual(lyrics.lines.first?.timeSeconds ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(lyrics.lines.last?.timeSeconds ?? -1, 4.0, accuracy: 0.001)
+        XCTAssertEqual(lyrics.lines.last?.text, "Second line")
+    }
+
+    func testPlainLyricsParsesDescriptionShelf() throws {
+        let fixture = """
+        {"contents": {"sectionListRenderer": {"contents": [
+          {"musicDescriptionShelfRenderer": {"description": {"runs": [{"text": "First line\\nSecond line"}]}}}
+        ]}}}
+        """
+        let lyrics = try XCTUnwrap(YouTubeMusicProvider.plainLyrics(from: Data(fixture.utf8)))
+        XCTAssertFalse(lyrics.isSynced)
+        XCTAssertEqual(lyrics.lines.map(\.text), ["First line", "Second line"])
+    }
 }

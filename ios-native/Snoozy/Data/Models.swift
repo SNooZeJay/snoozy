@@ -650,6 +650,29 @@ public enum ExplicitContentFilter: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Audio quality preference for resolved online streams.
+public enum StreamQualityPreference: String, Codable, CaseIterable, Sendable {
+    case high
+    case balanced
+    case dataSaver
+
+    public var label: String {
+        switch self {
+        case .high: return "High"
+        case .balanced: return "Balanced"
+        case .dataSaver: return "Data Saver"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .high: return "Highest-bitrate audio. Uses more data."
+        case .balanced: return "Standard bitrate. Good balance."
+        case .dataSaver: return "Lowest-bitrate audio. Saves data and starts faster."
+        }
+    }
+}
+
 public struct SnoozyPreferences: Codable, Equatable, Sendable {
     public var themeMode: ThemeMode
     public var paletteSeed: PaletteSeed
@@ -676,6 +699,7 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
     public var spotifyEnabled: Bool
     public var youtubeEnabled: Bool
     public var explicitContentFilter: ExplicitContentFilter
+    public var streamQuality: StreamQualityPreference
     public var streamCacheLimitMB: Int
 
     public init(
@@ -704,6 +728,7 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         spotifyEnabled: Bool = false,
         youtubeEnabled: Bool = true,
         explicitContentFilter: ExplicitContentFilter = .includeAll,
+        streamQuality: StreamQualityPreference = .high,
         streamCacheLimitMB: Int = 512
     ) {
         self.themeMode = themeMode
@@ -731,6 +756,7 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         self.spotifyEnabled = spotifyEnabled
         self.youtubeEnabled = youtubeEnabled
         self.explicitContentFilter = explicitContentFilter
+        self.streamQuality = streamQuality
         self.streamCacheLimitMB = max(64, streamCacheLimitMB)
     }
 
@@ -760,6 +786,7 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
         case spotifyEnabled
         case youtubeEnabled
         case explicitContentFilter
+        case streamQuality
         case streamCacheLimitMB
     }
 
@@ -802,6 +829,10 @@ public struct SnoozyPreferences: Codable, Equatable, Sendable {
             ExplicitContentFilter.self,
             forKey: .explicitContentFilter
         ) ?? .includeAll
+        self.streamQuality = try container.decodeIfPresent(
+            StreamQualityPreference.self,
+            forKey: .streamQuality
+        ) ?? .high
         self.streamCacheLimitMB = max(
             64,
             try container.decodeIfPresent(Int.self, forKey: .streamCacheLimitMB) ?? 512

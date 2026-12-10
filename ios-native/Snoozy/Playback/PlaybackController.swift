@@ -36,6 +36,9 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var prefetchingKeys: Set<String> = []
     private var streamingPlayer: AVPlayer?
     private var streamingEndObserver: NSObjectProtocol?
+    private var streamingFailureObserver: NSObjectProtocol?
+    private var streamingStallSeconds: Double = 0
+    private var didStallRestart: Bool = false
     private var progressTimer: Timer? = nil
     private var automixTimer: Timer? = nil
     private var isAutomixTransitioning: Bool = false
@@ -162,7 +165,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         self.listeningTracker.start(atMs: 0)
         self.playbackError = nil
 
-        repository.recordRecent(track.id)
+        repository.recordRecent(track)
         preparePlayer(for: track, seekTo: 0.0, autoPlay: true)
         loadAuxiliaryTrackData(for: track)
         persistSession()
@@ -477,7 +480,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         durationSeconds = track.duration
         listeningTracker.start(atMs: 0)
         if autoPlay {
-            repository.recordRecent(track.id)
+            repository.recordRecent(track)
         }
         preparePlayer(for: track, seekTo: 0.0, autoPlay: autoPlay)
         loadAuxiliaryTrackData(for: track)
@@ -494,6 +497,8 @@ public final class PlaybackController: NSObject, ObservableObject {
         audioLevels = .zero
         remoteLoadID = UUID()
         stopStreamingPlayer()
+        streamingStallSeconds = 0
+        didStallRestart = false
 
         if track.isRemote {
             prepareRemoteTrack(track, seekTo: seconds, autoPlay: autoPlay)
@@ -621,6 +626,24 @@ public final class PlaybackController: NSObject, ObservableObject {
                 self.handleTrackFinished()
             }
         }
+        streamingFailureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.streamingPlayer === player,
+                      self.activeTrack?.id == track.id
+                else { return }
+                self.stopStreamingPlayer()
+                self.isBuffering = false
+                self.isPlaying = false
+                let msg = "Unable to stream \"\(track.title)\" right now. Try again."
+                self.playbackError = msg
+                self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
+            }
+        }
         isPlaying = false
         if autoPlay {
             player.play()
@@ -640,6 +663,10 @@ public final class PlaybackController: NSObject, ObservableObject {
         if let streamingEndObserver {
             NotificationCenter.default.removeObserver(streamingEndObserver)
             streamingEndObserver = nil
+        }
+        if let streamingFailureObserver {
+            NotificationCenter.default.removeObserver(streamingFailureObserver)
+            streamingFailureObserver = nil
         }
         streamingPlayer?.pause()
         streamingPlayer = nil
@@ -787,7 +814,11 @@ public final class PlaybackController: NSObject, ObservableObject {
             if let customLyrics {
                 lyrics = LyricsEngine.parseLrc(customLyrics, sourceLabel: "Snoozy Lyrics")
             } else {
-                lyrics = await AudioScanner.loadLyrics(for: track, documentsURL: docsURL)
+                var resolved = await AudioScanner.loadLyrics(for: track, documentsURL: docsURL)
+                if resolved == nil, track.onlineProvider == .youTube, let videoID = track.onlineID {
+                    resolved = try? await YouTubeMusicProvider.lyrics(videoID: videoID)
+                }
+                lyrics = resolved
             }
             await MainActor.run {
                 if self.activeTrack?.id == track.id {
@@ -827,6 +858,15 @@ public final class PlaybackController: NSObject, ObservableObject {
         if isStreaming, let player = streamingPlayer {
             if player.timeControlStatus == .playing {
                 isBuffering = false
+                streamingStallSeconds = 0
+            } else if isPlaying {
+                streamingStallSeconds += isAppInForeground ? 0.08 : 0.5
+                if streamingStallSeconds > 30, !didStallRestart, let active = activeTrack {
+                    didStallRestart = true
+                    streamingStallSeconds = 0
+                    preparePlayer(for: active, seekTo: positionSeconds, autoPlay: true)
+                    return
+                }
             }
             if let item = player.currentItem {
                 let itemDuration = CMTimeGetSeconds(item.duration)
@@ -1017,7 +1057,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         durationSeconds = audioEngine.duration
         listeningTracker.start(atMs: 0)
         sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        repository.recordRecent(nextTrack.id)
+        repository.recordRecent(nextTrack)
         preloadedNextTrackId = nil
         loadAuxiliaryTrackData(for: nextTrack)
         persistSession()

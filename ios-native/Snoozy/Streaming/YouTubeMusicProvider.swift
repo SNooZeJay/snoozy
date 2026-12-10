@@ -267,19 +267,24 @@ public enum YouTubeMusicProvider {
         ]
     }
 
-    private static func postInnerTube(path: String, body: [String: Any]) async throws -> Data {
+    private static func postInnerTube(path: String, body: [String: Any], androidMusic: Bool = false) async throws -> Data {
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/\(path)?prettyPrint=false") else {
             throw StreamingError.invalidURL
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-            forHTTPHeaderField: "User-Agent"
-        )
-        request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+        if androidMusic {
+            request.setValue("com.google.android.apps.youtube.music/8.25.52 (Linux; U; Android 14) gzip", forHTTPHeaderField: "User-Agent")
+            request.setValue("AIzaSyC9NKVM85MalLyB_g5zP3xVZFCa0bip2x8", forHTTPHeaderField: "X-Goog-Api-Key")
+        } else {
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                forHTTPHeaderField: "User-Agent"
+            )
+            request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+            request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 25
 
@@ -653,21 +658,135 @@ public enum YouTubeMusicProvider {
         return nil
     }
 
+    // MARK: - Lyrics
+
+    private static var androidMusicContext: [String: Any] {
+        [
+            "client": [
+                "clientName": "ANDROID_MUSIC",
+                "clientVersion": "8.25.52",
+                "androidSdkVersion": 34,
+                "hl": "en",
+                "gl": "US",
+                "osVersion": "14",
+                "deviceMake": "Google",
+                "deviceModel": "Pixel 8",
+                "userAgent": "com.google.android.apps.youtube.music/8.25.52 (Linux; U; Android 14) gzip"
+            ]
+        ]
+    }
+
+    /// Timed lyrics through the watch-next lyrics tab, following the same
+    /// flow Metrolist uses: next endpoint for the lyrics browse ID, then
+    /// browse with the Android Music client for timed lines, falling back
+    /// to the plain description shelf.
+    public static func lyrics(videoID: String) async throws -> ParsedLyrics? {
+        guard !videoID.isEmpty else { return nil }
+
+        let nextData = try await postInnerTube(
+            path: "next",
+            body: ["context": innerTubeContext, "videoId": videoID]
+        )
+        guard let root = jsonObject(from: nextData),
+              let lyricsID = lyricsBrowseID(in: root)
+        else { return nil }
+
+        let androidData = try? await postInnerTube(
+            path: "browse",
+            body: ["context": androidMusicContext, "browseId": lyricsID],
+            androidMusic: true
+        )
+        if let androidData, let timed = timedLyrics(from: androidData) {
+            return timed
+        }
+
+        let webData = try await postInnerTube(
+            path: "browse",
+            body: ["context": innerTubeContext, "browseId": lyricsID]
+        )
+        if let timed = timedLyrics(from: webData) {
+            return timed
+        }
+        return plainLyrics(from: webData)
+    }
+
+    static func timedLyrics(from data: Data) -> ParsedLyrics? {
+        guard let root = jsonObject(from: data),
+              let array = firstValue(in: root, key: "timedLyricsData") as? [[String: Any]],
+              !array.isEmpty
+        else { return nil }
+
+        var lines: [LyricLine] = []
+        for element in array {
+            guard let rawText = element["lyricLine"] as? String else { continue }
+            let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let cue = element["cueRange"] as? [String: Any]
+            let startMs = intValue(cue?["startTimeMilliseconds"]) ?? 0
+            lines.append(LyricLine(id: lines.count, timeSeconds: Double(startMs) / 1000.0, text: text))
+        }
+        guard !lines.isEmpty else { return nil }
+        return ParsedLyrics(lines: lines, isSynced: true, sourceLabel: "YouTube Music")
+    }
+
+    static func plainLyrics(from data: Data) -> ParsedLyrics? {
+        guard let root = jsonObject(from: data),
+              let shelf = firstValue(in: root, key: "musicDescriptionShelfRenderer") as? [String: Any],
+              let description = shelf["description"] as? [String: Any]
+        else { return nil }
+
+        let text = runsText(description)
+        let rawLines = text
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !rawLines.isEmpty else { return nil }
+
+        let lines = rawLines.enumerated().map { LyricLine(id: $0.offset, timeSeconds: nil, text: $0.element) }
+        return ParsedLyrics(lines: lines, isSynced: false, sourceLabel: "YouTube Music")
+    }
+
+    private static func intValue(_ object: Any?) -> Int? {
+        if let int = object as? Int { return int }
+        if let string = object as? String { return Int(string) }
+        return nil
+    }
+
+    private static func lyricsBrowseID(in object: Any?) -> String? {
+        if let dict = object as? [String: Any] {
+            if let id = dict["browseId"] as? String, id.hasPrefix("MPLYt") {
+                return id
+            }
+            for value in dict.values {
+                if let found = lyricsBrowseID(in: value) {
+                    return found
+                }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let found = lyricsBrowseID(in: value) {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
     // MARK: - Playback resolution
 
     /// Resolves a fresh, direct audio URL for a queue track. Called lazily so a
     /// cached download never pays the extraction cost twice.
-    public static func streamURL(for track: Track) async throws -> URL {
+    public static func streamURL(for track: Track, quality: StreamQualityPreference = .high) async throws -> URL {
         guard track.onlineProvider == .youTube else {
             throw StreamingError.notConfigured("That track is not a YouTube Music stream.")
         }
         guard let videoID = track.onlineID, !videoID.isEmpty else {
             throw StreamingError.notConfigured("This YouTube Music track has no video identifier.")
         }
-        return try await streamURL(videoID: videoID)
+        return try await streamURL(videoID: videoID, quality: quality)
     }
 
-    public static func streamURL(videoID: String) async throws -> URL {
+    public static func streamURL(videoID: String, quality: StreamQualityPreference = .high) async throws -> URL {
         // Local JavaScript extraction first; the remote fallback covers
         // runs where local solving fails (player changes, simulator, region).
         let video = YouTube(videoID: videoID, methods: [.local, .remote])
@@ -676,14 +795,25 @@ public enum YouTubeMusicProvider {
         // Remote extraction can return formats whose codec metadata does not
         // pass the audio-only filter, so fall back to the smallest
         // progressive file that still carries an audio track.
-        let preferred = audio
-            .filter { $0.fileExtension == .m4a }
-            .highestAudioBitrateStream()
-            ?? audio.highestAudioBitrateStream()
-            ?? streams
-                .filter { $0.includesAudioTrack && $0.fileExtension == .mp4 }
-                .min { ($0.videoResolution ?? .max) < ($1.videoResolution ?? .max) }
+        let progressiveFallback = streams
+            .filter { $0.includesAudioTrack && $0.fileExtension == .mp4 }
+            .min { ($0.videoResolution ?? .max) < ($1.videoResolution ?? .max) }
             ?? streams.filter { $0.includesAudioTrack }.highestAudioBitrateStream()
+        let preferred: Stream?
+        switch quality {
+        case .dataSaver:
+            preferred = audio
+                .filter { $0.fileExtension == .m4a }
+                .lowestAudioBitrateStream()
+                ?? audio.lowestAudioBitrateStream()
+                ?? progressiveFallback
+        case .balanced, .high:
+            preferred = audio
+                .filter { $0.fileExtension == .m4a }
+                .highestAudioBitrateStream()
+                ?? audio.highestAudioBitrateStream()
+                ?? progressiveFallback
+        }
 
         guard let stream = preferred else {
             throw StreamingError.noAudioStream

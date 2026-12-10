@@ -238,6 +238,25 @@ public struct YouTubeAlbumPage: Equatable, Sendable {
     public let songs: [OnlineTrack]
 }
 
+/// A pluggable catalog source. Providers only fetch metadata and resolve
+/// playable URLs; playback, caching, and queue behavior stay in Snoozy.
+public protocol MusicStreamingProvider: Sendable {
+    var id: MusicProviderID { get }
+    func search(query: String, limit: Int) async throws -> [OnlineTrack]
+}
+
+/// YouTube Music through the keyless InnerTube catalog and YouTubeKit
+/// stream resolution.
+public struct YouTubeMusicStreamingProvider: MusicStreamingProvider {
+    public init() {}
+
+    public var id: MusicProviderID { .youTube }
+
+    public func search(query: String, limit: Int) async throws -> [OnlineTrack] {
+        try await YouTubeMusicProvider.search(query: query, limit: limit)
+    }
+}
+
 public enum StreamingProviderState: Equatable, Sendable {
     case idle
     case loading

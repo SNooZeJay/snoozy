@@ -27,7 +27,7 @@ public struct SnoozyApp: App {
             repository: repo,
             streamCache: streamCache,
             streamResolver: { track in
-                try await YouTubeMusicProvider.streamURL(for: track)
+                try await YouTubeMusicProvider.streamURL(for: track, quality: repo.preferences.streamQuality)
             }
         )
         let streamingService = StreamingService(

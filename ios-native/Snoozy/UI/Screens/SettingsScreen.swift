@@ -315,6 +315,45 @@ public struct SettingsScreen: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream Quality")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text(prefs.streamQuality.summary)
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(StreamQualityPreference.allCases, id: \.self) { quality in
+                            Button {
+                                repository.updatePreferences { $0.streamQuality = quality }
+                            } label: {
+                                HStack {
+                                    Text(quality.label)
+                                    if prefs.streamQuality == quality {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(prefs.streamQuality.label)
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Stream Cache")
                             .font(SnoozyTypography.body(15, bold: true))
                             .foregroundStyle(theme.ink)
