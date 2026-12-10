@@ -464,6 +464,76 @@ final class YouTubeArtistPageTests: XCTestCase {
         XCTAssertEqual(page.singles.first?.year, "2023")
     }
 
+    func testArtistPageParsesVideosAndRelatedArtists() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Videos"}]}}},"contents":[
+            {"musicTwoRowItemRenderer":{
+              "title":{"runs":[{"text":"Instant Crush (Video)"}]},
+              "subtitle":{"runs":[{"text":"Daft Punk • 923M views"}]},
+              "navigationEndpoint":{
+                "watchEndpoint":{"videoId":"vid123"},
+                "browseEndpoint":{"browseId":"UCRr1xG_2WIDs18a6cIiCxeA","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}
+              }
+            }},
+            {"musicTwoRowItemRenderer":{
+              "title":{"runs":[{"text":"Capital Cities"}]},
+              "subtitle":{"runs":[{"text":"28.1M monthly audience"}]},
+              "navigationEndpoint":{
+                "browseEndpoint":{"browseId":"UClxuMOFeLBJXk8nt-SolPvw","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}
+              }
+            }}
+          ]}}
+        ]}}}}]}}}
+        """
+        let page = YouTubeMusicProvider.artistPage(
+            from: Data(fixture.utf8),
+            browseID: "UCRr1xG_2WIDs18a6cIiCxeA",
+            cardName: "Daft Punk",
+            cardImageURLString: nil,
+            cardMonthlyListeners: nil
+        )
+
+        XCTAssertEqual(page.videos.map(\.id), ["vid123"])
+        XCTAssertEqual(page.videos.first?.title, "Instant Crush (Video)")
+        XCTAssertEqual(page.videos.first?.artist, "Daft Punk")
+        XCTAssertEqual(page.relatedArtists.map(\.id), ["UClxuMOFeLBJXk8nt-SolPvw"])
+        XCTAssertEqual(page.relatedArtists.first?.name, "Capital Cities")
+        XCTAssertEqual(page.relatedArtists.first?.monthlyListeners, "28.1M monthly audience")
+    }
+
+    func testRadioPanelParsesTracks() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"playlistPanelRenderer":{"contents":[
+            {"playlistPanelVideoRenderer":{
+              "videoId":"radio1",
+              "title":{"runs":[{"text":"One More Time"}]},
+              "longBylineText":{"runs":[{"text":"Daft Punk • One More Time • 2000"}]},
+              "lengthText":{"runs":[{"text":"5:20"}]},
+              "thumbnail":{"thumbnails":[{"url":"https://example.com/radio=w60-h60"}]}
+            }},
+            {"playlistPanelVideoRenderer":{
+              "videoId":"radio2",
+              "title":{"runs":[{"text":"Explicit Song"}]},
+              "longBylineText":{"runs":[{"text":"Artist • Album • 2021"}]},
+              "lengthText":{"runs":[{"text":"3:00"}]},
+              "badges":[{"musicInlineBadgeRenderer":{"icon":{"iconType":"MUSIC_EXPLICIT_BADGE"}}}]
+            }}
+          ]}}
+        ]}}}}]}}}
+        """
+        let tracks = YouTubeMusicProvider.radioTracks(from: Data(fixture.utf8))
+
+        XCTAssertEqual(tracks.count, 2)
+        XCTAssertEqual(tracks.first?.id, "radio1")
+        XCTAssertEqual(tracks.first?.artist, "Daft Punk")
+        XCTAssertEqual(tracks.first?.album, "One More Time")
+        XCTAssertEqual(tracks.first?.duration ?? 0, 320, accuracy: 0.001)
+        XCTAssertFalse(tracks.first?.isExplicit ?? true)
+        XCTAssertTrue(tracks.last?.isExplicit ?? false)
+    }
+
     func testAlbumPageParsesHeaderAndTracklist() {
         let page = YouTubeMusicProvider.albumPage(
             from: Data(albumBrowseFixture.utf8),

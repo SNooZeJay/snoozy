@@ -322,6 +322,25 @@ public final class PlaybackController: NSObject, ObservableObject {
         refreshAutomixPreparation()
     }
 
+    /// Replaces what plays next without touching the active track, so a radio
+    /// station can be started mid-song without restarting it.
+    public func replaceUpcomingQueue(with tracks: [Track]) {
+        guard let active = activeTrack else {
+            if let first = tracks.first {
+                playTrack(first, queue: tracks)
+            }
+            return
+        }
+        let current = queueTracks.indices.contains(queueIndex) ? queueTracks[queueIndex] : active
+        let upcoming = tracks.filter { $0.id != current.id }
+        originalQueueTracks = [current] + upcoming
+        queueTracks = [current] + upcoming
+        queueIndex = 0
+        persistSession()
+        refreshAutomixPreparation()
+        updateNowPlayingInfo()
+    }
+
     public func playQueueItem(at index: Int) {
         guard queueTracks.indices.contains(index) else { return }
         triggerHaptic(.light)
@@ -819,6 +838,9 @@ public final class PlaybackController: NSObject, ObservableObject {
                 var resolved = await AudioScanner.loadLyrics(for: track, documentsURL: docsURL)
                 if resolved == nil, track.onlineProvider == .youTube, let videoID = track.onlineID {
                     resolved = try? await YouTubeMusicProvider.lyrics(videoID: videoID)
+                }
+                if resolved == nil {
+                    resolved = await LRCLibLyricsProvider.lyrics(for: track)
                 }
                 lyrics = resolved
             }

@@ -163,6 +163,7 @@ public struct RootScaffoldView: View {
                                     theme: theme,
                                     onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
                                     onOpenOnlineAlbum: { navPath.append(NavigationDestination.onlineAlbum($0)) },
+                                    onOpenRelatedArtist: { navPath.append(NavigationDestination.artist($0)) },
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )
                             case .genre(let genre):

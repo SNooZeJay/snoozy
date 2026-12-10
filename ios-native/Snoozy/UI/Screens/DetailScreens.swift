@@ -217,6 +217,7 @@ public struct ArtistDetailScreen: View {
     public let theme: SnoozyThemeColors
     public let onOpenAlbum: (String) -> Void
     public let onOpenOnlineAlbum: (OnlineAlbum) -> Void
+    public let onOpenRelatedArtist: (String) -> Void
     public let onSelectTrackForMenu: (Track) -> Void
     @State private var showEditSheet: Bool = false
     @State private var currentArtistName: String
@@ -233,6 +234,7 @@ public struct ArtistDetailScreen: View {
         theme: SnoozyThemeColors,
         onOpenAlbum: @escaping (String) -> Void,
         onOpenOnlineAlbum: @escaping (OnlineAlbum) -> Void = { _ in },
+        onOpenRelatedArtist: @escaping (String) -> Void = { _ in },
         onSelectTrackForMenu: @escaping (Track) -> Void
     ) {
         self.artistName = artistName
@@ -241,6 +243,7 @@ public struct ArtistDetailScreen: View {
         self.theme = theme
         self.onOpenAlbum = onOpenAlbum
         self.onOpenOnlineAlbum = onOpenOnlineAlbum
+        self.onOpenRelatedArtist = onOpenRelatedArtist
         self.onSelectTrackForMenu = onSelectTrackForMenu
         _currentArtistName = State(initialValue: artistName)
     }
@@ -278,7 +281,7 @@ public struct ArtistDetailScreen: View {
     }
 
     private func loadOnlineTracksIfNeeded() async {
-        guard localTracks.isEmpty, onlineTracks.isEmpty, !isLoadingOnlineTracks else { return }
+        guard !isLoadingOnlineTracks, onlinePage == nil else { return }
         let prefs = repository.preferences
         guard prefs.youtubeEnabled else { return }
 
@@ -289,12 +292,15 @@ public struct ArtistDetailScreen: View {
 
         if let page = try? await YouTubeMusicProvider.artistPage(artistName: currentArtistName) {
             onlinePage = page
-            onlineTracks = page.songs
-                .filter { filter.allows(explicit: $0.isExplicit) }
-                .map(\.asTrack)
+            if localTracks.isEmpty {
+                onlineTracks = page.songs
+                    .filter { filter.allows(explicit: $0.isExplicit) }
+                    .map(\.asTrack)
+            }
             return
         }
 
+        guard localTracks.isEmpty, onlineTracks.isEmpty else { return }
         let results = (try? await YouTubeMusicProvider.search(query: currentArtistName, limit: 25)) ?? []
         let allowed = results.filter { filter.allows(explicit: $0.isExplicit) }
         let matching = allowed.filter {
@@ -343,6 +349,91 @@ public struct ArtistDetailScreen: View {
                 }
             }
             .snoozyHorizontalScrollZone(id: "artist-online-\(title)")
+        }
+    }
+
+    @ViewBuilder
+    private func videoShelf(_ videos: [OnlineTrack]) -> some View {
+        if !videos.isEmpty {
+            Text("Videos")
+                .font(SnoozyTypography.title(layout.sectionTitleSize))
+                .foregroundStyle(theme.ink)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(videos) { video in
+                        Button {
+                            let queue = videos.map(\.asTrack)
+                            playback.playTrack(video.asTrack, queue: queue)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SnoozyArtworkView(
+                                    artworkPath: nil,
+                                    remoteArtworkURL: video.artworkURL,
+                                    size: layout.shelfItemSize,
+                                    cornerRadius: 14,
+                                    theme: theme
+                                )
+                                .shadow(color: Color.black.opacity(0.24), radius: 8, x: 0, y: 4)
+                                Text(video.title)
+                                    .font(SnoozyTypography.body(14, bold: true))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                Text(video.artist)
+                                    .font(SnoozyTypography.footnote(12))
+                                    .foregroundStyle(theme.inkMuted)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: layout.shelfItemSize)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .snoozyHorizontalScrollZone(id: "artist-videos-shelf")
+        }
+    }
+
+    @ViewBuilder
+    private func relatedArtistShelf(_ artists: [OnlineArtistRef]) -> some View {
+        if !artists.isEmpty {
+            Text("Fans might also like")
+                .font(SnoozyTypography.title(layout.sectionTitleSize))
+                .foregroundStyle(theme.ink)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(artists) { artist in
+                        Button {
+                            onOpenRelatedArtist(artist.name)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SnoozyArtworkView(
+                                    artworkPath: nil,
+                                    remoteArtworkURL: artist.artworkURL,
+                                    size: layout.shelfItemSize,
+                                    cornerRadius: layout.shelfItemSize * 0.5,
+                                    theme: theme
+                                )
+                                .shadow(color: Color.black.opacity(0.24), radius: 8, x: 0, y: 4)
+                                Text(artist.name)
+                                    .font(SnoozyTypography.body(14, bold: true))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                if let monthly = artist.monthlyListeners {
+                                    Text(monthly)
+                                        .font(SnoozyTypography.footnote(12))
+                                        .foregroundStyle(theme.inkMuted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: layout.shelfItemSize)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .snoozyHorizontalScrollZone(id: "artist-related-shelf")
         }
     }
 
@@ -458,6 +549,8 @@ public struct ArtistDetailScreen: View {
                 if let onlinePage {
                     onlineAlbumShelf(title: "Albums", albums: onlinePage.albums)
                     onlineAlbumShelf(title: "Singles & EPs", albums: onlinePage.singles)
+                    videoShelf(onlinePage.videos)
+                    relatedArtistShelf(onlinePage.relatedArtists)
                 }
 
                 Text("Songs")

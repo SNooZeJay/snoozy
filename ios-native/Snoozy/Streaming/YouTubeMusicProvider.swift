@@ -154,13 +154,6 @@ public enum YouTubeMusicProvider {
         let artworkRaw = thumbnails?.last?["url"] as? String
         let artwork = artworkRaw.map(upscaleArtwork)
 
-        let badges = row["badges"] as? [[String: Any]] ?? []
-        let explicit = badges.contains { badge in
-            let inline = badge["musicInlineBadgeRenderer"] as? [String: Any]
-            let icon = inline?["icon"] as? [String: Any]
-            return icon?["iconType"] as? String == "MUSIC_EXPLICIT_BADGE"
-        }
-
         return OnlineTrack(
             id: videoID,
             provider: .youTube,
@@ -172,8 +165,18 @@ public enum YouTubeMusicProvider {
             artworkURLString: artwork,
             externalURLString: "\(watchBase)\(videoID)",
             isPreview: false,
-            isExplicit: explicit
+            isExplicit: isExplicitBadge(in: row)
         )
+    }
+
+    /// Explicit tracks carry a music inline badge on list and radio rows.
+    private static func isExplicitBadge(in row: [String: Any]) -> Bool {
+        let badges = row["badges"] as? [[String: Any]] ?? []
+        return badges.contains { badge in
+            let inline = badge["musicInlineBadgeRenderer"] as? [String: Any]
+            let icon = inline?["icon"] as? [String: Any]
+            return icon?["iconType"] as? String == "MUSIC_EXPLICIT_BADGE"
+        }
     }
 
     struct SubtitleMetadata: Equatable {
@@ -384,7 +387,9 @@ public enum YouTubeMusicProvider {
                 subscriberText: nil,
                 songs: [],
                 albums: [],
-                singles: []
+                singles: [],
+                videos: [],
+                relatedArtists: []
             )
         }
 
@@ -402,6 +407,10 @@ public enum YouTubeMusicProvider {
         var albums: [OnlineAlbum] = []
         var singles: [OnlineAlbum] = []
         var seenAlbumIDs = Set<String>()
+        var videos: [OnlineTrack] = []
+        var seenVideoIDs = Set<String>()
+        var relatedArtists: [OnlineArtistRef] = []
+        var seenArtistIDs = Set<String>()
 
         for section in sectionList(in: root) {
             if let shelf = section["musicShelfRenderer"] as? [String: Any] {
@@ -416,14 +425,26 @@ public enum YouTubeMusicProvider {
             if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any] {
                 let headerTitle = runsText(firstValue(in: carousel["header"], key: "title"))
                 for item in carousel["contents"] as? [[String: Any]] ?? [] {
-                    guard let row = item["musicTwoRowItemRenderer"] as? [String: Any],
-                          let album = onlineAlbum(from: row, artistName: name, sectionTitle: headerTitle),
-                          seenAlbumIDs.insert(album.id).inserted
-                    else { continue }
-                    if album.kindLabel != nil {
-                        singles.append(album)
-                    } else {
-                        albums.append(album)
+                    guard let row = item["musicTwoRowItemRenderer"] as? [String: Any] else { continue }
+                    if let album = onlineAlbum(from: row, artistName: name, sectionTitle: headerTitle),
+                       seenAlbumIDs.insert(album.id).inserted {
+                        if album.kindLabel != nil {
+                            singles.append(album)
+                        } else {
+                            albums.append(album)
+                        }
+                        continue
+                    }
+                    if let videoID = watchEndpointVideoID(in: row),
+                       musicPageType(in: row) == "MUSIC_PAGE_TYPE_ARTIST",
+                       seenVideoIDs.insert(videoID).inserted,
+                       let video = videoTrack(from: row, videoID: videoID, fallbackArtist: name) {
+                        videos.append(video)
+                        continue
+                    }
+                    if let artist = relatedArtist(from: row, excluding: browseID),
+                       seenArtistIDs.insert(artist.id).inserted {
+                        relatedArtists.append(artist)
                     }
                 }
             }
@@ -437,7 +458,9 @@ public enum YouTubeMusicProvider {
             subscriberText: subscribers,
             songs: songs,
             albums: albums,
-            singles: singles
+            singles: singles,
+            videos: videos,
+            relatedArtists: relatedArtists
         )
     }
 
@@ -539,6 +562,92 @@ public enum YouTubeMusicProvider {
             kindLabel: kind,
             artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
         )
+    }
+
+    /// Two-row video cards carry a watch endpoint and an artist page type.
+    /// Playlist cards also expose a watch endpoint, so the page type keeps
+    /// them out of the video shelf.
+    private static func videoTrack(
+        from row: [String: Any],
+        videoID: String,
+        fallbackArtist: String
+    ) -> OnlineTrack? {
+        let title = runsText(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let subtitle = runsText(row["subtitle"])
+        let parts = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let artist = parts.first ?? fallbackArtist
+        return OnlineTrack(
+            id: videoID,
+            provider: .youTube,
+            title: title,
+            artist: artist.isEmpty ? fallbackArtist : artist,
+            album: "YouTube Music",
+            duration: 0,
+            streamURLString: nil,
+            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork),
+            externalURLString: "\(watchBase)\(videoID)",
+            isPreview: false,
+            isExplicit: false
+        )
+    }
+
+    private static func relatedArtist(from row: [String: Any], excluding browseID: String) -> OnlineArtistRef? {
+        guard musicPageType(in: row) == "MUSIC_PAGE_TYPE_ARTIST",
+              watchEndpointVideoID(in: row) == nil,
+              let id = browseEndpointID(in: row),
+              id.hasPrefix("UC"),
+              id != browseID
+        else { return nil }
+        let name = runsText(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let monthly = runsText(row["subtitle"])
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { $0.lowercased().contains("monthly") }
+        return OnlineArtistRef(
+            id: id,
+            name: name,
+            monthlyListeners: monthly,
+            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
+        )
+    }
+
+    private static func watchEndpointVideoID(in object: Any?) -> String? {
+        if let dict = object as? [String: Any] {
+            if let endpoint = dict["watchEndpoint"] as? [String: Any],
+               let id = endpoint["videoId"] as? String,
+               !id.isEmpty {
+                return id
+            }
+            for value in dict.values {
+                if let id = watchEndpointVideoID(in: value) { return id }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let id = watchEndpointVideoID(in: value) { return id }
+            }
+        }
+        return nil
+    }
+
+    private static func musicPageType(in object: Any?) -> String? {
+        if let dict = object as? [String: Any] {
+            if let pageType = dict["pageType"] as? String, !pageType.isEmpty {
+                return pageType
+            }
+            for value in dict.values {
+                if let pageType = musicPageType(in: value) { return pageType }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let pageType = musicPageType(in: value) { return pageType }
+            }
+        }
+        return nil
     }
 
     private static func jsonObject(from data: Data) -> [String: Any]? {
@@ -768,6 +877,89 @@ public enum YouTubeMusicProvider {
                     return found
                 }
             }
+        }
+        return nil
+    }
+
+    // MARK: - Radio
+
+    /// Builds a radio queue from the same automix station YouTube Music uses
+    /// for the up-next panel. The first request returns the station handle;
+    /// the second expands it into tracks.
+    public static func radioTracks(videoID: String, limit: Int = 50) async throws -> [OnlineTrack] {
+        guard !videoID.isEmpty else { return [] }
+        let nextData = try await postInnerTube(
+            path: "next",
+            body: ["context": innerTubeContext, "videoId": videoID, "isAudioOnly": true]
+        )
+        guard let request = automixRequest(in: nextData) else { return [] }
+
+        var body: [String: Any] = ["context": innerTubeContext, "playlistId": request.playlistID]
+        if let params = request.params {
+            body["params"] = params
+        }
+        let radioData = try await postInnerTube(path: "next", body: body)
+        return radioTracks(from: radioData, limit: limit)
+    }
+
+    static func radioTracks(from data: Data, limit: Int = 50) -> [OnlineTrack] {
+        guard let root = jsonObject(from: data),
+              let panel = firstValue(in: root, key: "playlistPanelRenderer") as? [String: Any]
+        else { return [] }
+
+        var tracks: [OnlineTrack] = []
+        var seen = Set<String>()
+        for item in panel["contents"] as? [[String: Any]] ?? [] {
+            guard let row = item["playlistPanelVideoRenderer"] as? [String: Any],
+                  let videoID = row["videoId"] as? String,
+                  !videoID.isEmpty,
+                  seen.insert(videoID).inserted
+            else { continue }
+            let title = runsText(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+
+            let byline = runsText(row["longBylineText"])
+            let parts = byline
+                .components(separatedBy: "•")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let artist = parts.first ?? "YouTube Music"
+            let album = parts.dropFirst().first ?? "YouTube Music"
+            let duration = parseClockDuration(runsText(row["lengthText"])) ?? 0
+            let thumbnails = (row["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+            let artwork = (thumbnails?.last?["url"] as? String).map(upscaleArtwork)
+
+            tracks.append(
+                OnlineTrack(
+                    id: videoID,
+                    provider: .youTube,
+                    title: title,
+                    artist: artist,
+                    album: album,
+                    duration: duration,
+                    streamURLString: nil,
+                    artworkURLString: artwork,
+                    externalURLString: "\(watchBase)\(videoID)",
+                    isPreview: false,
+                    isExplicit: isExplicitBadge(in: row)
+                )
+            )
+            if tracks.count >= limit { break }
+        }
+        return tracks
+    }
+
+    private static func automixRequest(in data: Data) -> (playlistID: String, params: String?)? {
+        guard let root = jsonObject(from: data),
+              let panel = firstValue(in: root, key: "playlistPanelRenderer") as? [String: Any]
+        else { return nil }
+        for item in panel["contents"] as? [[String: Any]] ?? [] {
+            guard let preview = item["automixPreviewVideoRenderer"] as? [String: Any],
+                  let endpoint = firstValue(in: preview, key: "watchPlaylistEndpoint") as? [String: Any],
+                  let playlistID = endpoint["playlistId"] as? String,
+                  !playlistID.isEmpty
+            else { continue }
+            return (playlistID, endpoint["params"] as? String)
         }
         return nil
     }

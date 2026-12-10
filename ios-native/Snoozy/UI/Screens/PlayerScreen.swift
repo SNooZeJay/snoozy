@@ -24,6 +24,7 @@ public struct PlayerScreen: View {
     @State private var showMetadataSheet: Bool = false
     @State private var showTrackInfoSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var isStartingRadio: Bool = false
 
     private static let speedChoices: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
@@ -461,6 +462,17 @@ public struct PlayerScreen: View {
                 } label: {
                     Label("Go to Artist", systemImage: "music.mic")
                 }
+                if track.onlineProvider == .youTube, track.onlineID != nil {
+                    Button {
+                        startRadio(for: track)
+                    } label: {
+                        Label(
+                            isStartingRadio ? "Starting Radio…" : "Start Radio",
+                            systemImage: "dot.radiowaves.left.and.right"
+                        )
+                    }
+                    .disabled(isStartingRadio)
+                }
             }
 
             Section("Playback & Tags") {
@@ -504,6 +516,32 @@ public struct PlayerScreen: View {
                 )
         }
         .accessibilityLabel("More options")
+    }
+
+    private func startRadio(for track: Track) {
+        guard !isStartingRadio,
+              track.onlineProvider == .youTube,
+              let videoID = track.onlineID,
+              !videoID.isEmpty
+        else { return }
+        isStartingRadio = true
+        Task { @MainActor in
+            defer { isStartingRadio = false }
+            do {
+                let radio = try await YouTubeMusicProvider.radioTracks(videoID: videoID)
+                let allowed = radio.filter {
+                    repository.preferences.explicitContentFilter.allows(explicit: $0.isExplicit)
+                }
+                guard !allowed.isEmpty else {
+                    repository.bannerMessage = "No radio tracks were available for this song."
+                    return
+                }
+                playback.replaceUpcomingQueue(with: allowed.map(\.asTrack))
+                repository.bannerMessage = "Radio queued after this song."
+            } catch {
+                repository.bannerMessage = "Radio failed: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func inlineLyricsView(for track: Track) -> some View {

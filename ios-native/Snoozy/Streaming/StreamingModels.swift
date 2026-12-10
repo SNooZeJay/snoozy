@@ -214,8 +214,33 @@ public struct OnlineAlbum: Identifiable, Equatable, Sendable, Hashable {
     }
 }
 
+/// Another artist suggested on a profile. Tapping browses that channel.
+public struct OnlineArtistRef: Identifiable, Equatable, Sendable, Hashable {
+    public let id: String
+    public let name: String
+    public let monthlyListeners: String?
+    public let artworkURLString: String?
+
+    public init(
+        id: String,
+        name: String,
+        monthlyListeners: String? = nil,
+        artworkURLString: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.monthlyListeners = monthlyListeners
+        self.artworkURLString = artworkURLString
+    }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+}
+
 /// A YouTube Music artist channel page: official image, audience stats,
-/// top songs, albums, and singles.
+/// top songs, albums, singles, videos, and related artists.
 public struct YouTubeArtistPage: Equatable, Sendable {
     public let browseID: String
     public let name: String
@@ -225,6 +250,8 @@ public struct YouTubeArtistPage: Equatable, Sendable {
     public let songs: [OnlineTrack]
     public let albums: [OnlineAlbum]
     public let singles: [OnlineAlbum]
+    public let videos: [OnlineTrack]
+    public let relatedArtists: [OnlineArtistRef]
 
     public var imageURL: URL? {
         guard let imageURLString else { return nil }
