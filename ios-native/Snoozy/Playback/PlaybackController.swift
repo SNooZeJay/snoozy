@@ -34,6 +34,8 @@ public final class PlaybackController: NSObject, ObservableObject {
     private let streamResolver: (@Sendable (Track) async throws -> URL)?
     private var remoteLoadID = UUID()
     private var prefetchingKeys: Set<String> = []
+    private var streamingPlayer: AVPlayer?
+    private var streamingEndObserver: NSObjectProtocol?
     private var progressTimer: Timer? = nil
     private var automixTimer: Timer? = nil
     private var isAutomixTransitioning: Bool = false
@@ -174,6 +176,23 @@ public final class PlaybackController: NSObject, ObservableObject {
             return
         }
 
+        if let player = streamingPlayer {
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                player.play()
+                player.rate = Float(playbackRate)
+                isPlaying = true
+                sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+                startProgressTimer()
+                refreshAutomixPreparation()
+                updateNowPlayingInfo()
+            } catch {
+                playbackError = error.localizedDescription
+                repository.logError(category: "Playback", message: error.localizedDescription, trackId: activeTrack?.id)
+            }
+            return
+        }
+
         if !audioEngine.hasScheduledTrack, let active = activeTrack {
             preparePlayer(for: active, seekTo: positionSeconds, autoPlay: true)
             return
@@ -199,6 +218,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     public func pause() {
+        streamingPlayer?.pause()
         audioEngine.pause()
         isPlaying = false
         audioLevels = .zero
@@ -227,7 +247,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     public func previous() {
         triggerHaptic(.light)
         guard !queueTracks.isEmpty else { return }
-        let currentPos = audioEngine.currentTime()
+        let currentPos = activePositionSeconds
         if PlaybackQueueOps.shouldRestartOnPrevious(positionSeconds: currentPos) {
             seek(to: 0.0)
             return
@@ -239,10 +259,14 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     public func seek(to seconds: Double) {
         let clamped = max(0.0, min(seconds, max(durationSeconds, 0.0)))
-        do {
-            try audioEngine.seek(to: clamped)
-        } catch {
-            repository.logError(category: "Playback", message: error.localizedDescription, trackId: activeTrack?.id)
+        if let streamingPlayer {
+            streamingPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        } else {
+            do {
+                try audioEngine.seek(to: clamped)
+            } catch {
+                repository.logError(category: "Playback", message: error.localizedDescription, trackId: activeTrack?.id)
+            }
         }
         positionSeconds = clamped
         listeningTracker.reposition(toMs: Int64(clamped * 1000.0))
@@ -347,6 +371,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         isBuffering = false
         remoteLoadID = UUID()
         audioEngine.stop()
+        stopStreamingPlayer()
         activeTrack = nil
         isPlaying = false
         queueTracks = []
@@ -400,6 +425,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         let clamped = PlaybackQueueOps.clampPlaybackSpeed(speed)
         playbackRate = clamped
         audioEngine.setRate(clamped)
+        streamingPlayer?.rate = Float(clamped)
         persistSession()
         refreshAutomixPreparation()
         updateNowPlayingInfo()
@@ -409,6 +435,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         let clamped = min(1.0, max(0.0, newVolume))
         volume = clamped
         audioEngine.setVolume(clamped)
+        streamingPlayer?.volume = Float(clamped)
     }
 
     public func previewEqualizer(enabled: Bool, gainsDb: [Double], preampDb: Double) {
@@ -466,6 +493,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         preloadedNextTrackId = nil
         audioLevels = .zero
         remoteLoadID = UUID()
+        stopStreamingPlayer()
 
         if track.isRemote {
             prepareRemoteTrack(track, seekTo: seconds, autoPlay: autoPlay)
@@ -484,10 +512,13 @@ public final class PlaybackController: NSObject, ObservableObject {
         startPlayer(with: url, track: track, seekTo: seconds, autoPlay: autoPlay)
     }
 
-    /// Remote clips are cached to disk first, then handed to the same audio
-    /// engine as a local file. A newer selection invalidates the pending load.
-    /// YouTube Music resolves its stream URL here, lazily, because the URL
-    /// expires; the download itself is keyed by `onlineCacheKey`.
+    /// Remote playback streams through AVPlayer first so sound starts as
+    /// soon as the URL resolves, while the download completes in the
+    /// background. Once cached, playback swaps to the local file at the
+    /// same position so EQ, automix, and meters take over. A newer
+    /// selection invalidates the pending load. YouTube Music resolves its
+    /// stream URL here, lazily, because the URL expires; the download
+    /// itself is keyed by `onlineCacheKey`.
     private func prepareRemoteTrack(_ track: Track, seekTo seconds: Double, autoPlay: Bool) {
         guard let streamCache else {
             playbackError = "Streaming is not configured in this build."
@@ -517,13 +548,36 @@ public final class PlaybackController: NSObject, ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let fileURL = try await self.downloadRemoteTrack(track, streamCache: streamCache)
-                await MainActor.run {
+                let remoteURL = try await self.resolveStreamURL(for: track)
+                let startedStreaming = await MainActor.run { () -> Bool in
                     guard self.remoteLoadID == loadID,
                           self.activeTrack?.id == track.id
-                    else { return }
-                    self.isBuffering = false
-                    self.startPlayer(with: fileURL, track: track, seekTo: seconds, autoPlay: autoPlay)
+                    else { return false }
+                    self.startStreamingPlayback(url: remoteURL, track: track, seekTo: seconds, autoPlay: autoPlay)
+                    return true
+                }
+                guard startedStreaming else { return }
+
+                do {
+                    let fileURL = try await self.downloadResolvedTrack(track, firstURL: remoteURL, streamCache: streamCache)
+                    await MainActor.run {
+                        guard self.remoteLoadID == loadID,
+                              self.activeTrack?.id == track.id,
+                              let player = self.streamingPlayer
+                        else { return }
+                        let position = max(0.0, CMTimeGetSeconds(player.currentTime()))
+                        guard position.isFinite, position < max(0.0, self.durationSeconds - 1.0) else { return }
+                        self.stopStreamingPlayer()
+                        self.startPlayer(with: fileURL, track: track, seekTo: position, autoPlay: autoPlay)
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard self.remoteLoadID == loadID,
+                              self.streamingPlayer != nil
+                        else { return }
+                        let msg = "Download failed in the background; streaming continues: \(error.localizedDescription)"
+                        self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -536,6 +590,86 @@ public final class PlaybackController: NSObject, ObservableObject {
                 }
             }
         }
+    }
+
+    private var activePositionSeconds: Double {
+        if let streamingPlayer {
+            let seconds = CMTimeGetSeconds(streamingPlayer.currentTime())
+            return seconds.isFinite ? max(0.0, seconds) : 0.0
+        }
+        return audioEngine.currentTime()
+    }
+
+    private func startStreamingPlayback(url: URL, track: Track, seekTo: Double, autoPlay: Bool) {
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        streamingPlayer = player
+        player.volume = Float(volume)
+        if seekTo > 0 {
+            player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 600))
+        }
+        streamingEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.streamingPlayer === player,
+                      self.activeTrack?.id == track.id
+                else { return }
+                self.handleTrackFinished()
+            }
+        }
+        isPlaying = false
+        if autoPlay {
+            player.play()
+            player.rate = Float(playbackRate)
+            isBuffering = true
+            isPlaying = true
+            sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+            startProgressTimer()
+        } else {
+            isBuffering = false
+        }
+        refreshAutomixPreparation()
+        updateNowPlayingInfo()
+    }
+
+    private func stopStreamingPlayer() {
+        if let streamingEndObserver {
+            NotificationCenter.default.removeObserver(streamingEndObserver)
+            streamingEndObserver = nil
+        }
+        streamingPlayer?.pause()
+        streamingPlayer = nil
+    }
+
+    /// Downloads a previously resolved URL, re-resolving once on failure so
+    /// an expired first URL does not strand the background download while
+    /// streaming playback continues.
+    private func downloadResolvedTrack(_ track: Track, firstURL: URL, streamCache: StreamCache) async throws -> URL {
+        var url = firstURL
+        var lastError: Error?
+        for attempt in 0..<2 {
+            do {
+                return try await streamCache.localFile(
+                    for: url,
+                    identifier: track.onlineCacheKey
+                )
+            } catch {
+                lastError = error
+                if attempt == 0 {
+                    do {
+                        url = try await resolveStreamURL(for: track)
+                    } catch {
+                        lastError = error
+                        break
+                    }
+                }
+            }
+        }
+        throw lastError ?? StreamingError.cacheMiss
     }
 
     /// Runs provider extraction off the main actor behind a timeout, so a
@@ -686,10 +820,21 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func sampleProgress() {
-        guard audioEngine.hasScheduledTrack else { return }
-        let pos = max(0.0, audioEngine.currentTime())
+        let isStreaming = streamingPlayer != nil
+        guard isStreaming || audioEngine.hasScheduledTrack else { return }
+        let pos = max(0.0, activePositionSeconds)
         positionSeconds = pos
-        if audioEngine.duration > 0, abs(durationSeconds - audioEngine.duration) > 0.01 {
+        if isStreaming, let player = streamingPlayer {
+            if player.timeControlStatus == .playing {
+                isBuffering = false
+            }
+            if let item = player.currentItem {
+                let itemDuration = CMTimeGetSeconds(item.duration)
+                if itemDuration.isFinite, itemDuration > 0, abs(durationSeconds - itemDuration) > 0.01 {
+                    durationSeconds = itemDuration
+                }
+            }
+        } else if audioEngine.duration > 0, abs(durationSeconds - audioEngine.duration) > 0.01 {
             durationSeconds = audioEngine.duration
         }
         let posMs = Int64(pos * 1000.0)
@@ -697,7 +842,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
         // Real-time lightweight audio-reactive level sampling (foreground only)
         let prefs = repository.preferences
-        if isPlaying && isAppInForeground && prefs.auraBackdropEnabled && prefs.audioReactiveAuraEnabled && prefs.motionMode != .reduced {
+        if isPlaying && streamingPlayer == nil && isAppInForeground && prefs.auraBackdropEnabled && prefs.audioReactiveAuraEnabled && prefs.motionMode != .reduced {
             let meters = audioEngine.latestMeterReadings()
             audioLevels = AudioReactiveAnalyzer.computeLevels(
                 averagePowerLeftDb: meters.averageLeftDb,
@@ -805,7 +950,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     private func armAutomixTrigger(plan: AutomixPlan) {
         automixTimer?.invalidate()
-        let remainingSourceSeconds = durationSeconds - plan.overlapSeconds - audioEngine.currentTime()
+        let remainingSourceSeconds = durationSeconds - plan.overlapSeconds - activePositionSeconds
         let delay = max(0.05, remainingSourceSeconds / max(0.5, playbackRate))
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -823,7 +968,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         else { return }
 
         let threshold = durationSeconds - plan.overlapSeconds
-        if audioEngine.currentTime() + 0.05 < threshold {
+        if activePositionSeconds + 0.05 < threshold {
             armAutomixTrigger(plan: plan)
             return
         }
