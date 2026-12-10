@@ -88,7 +88,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
 
   SnoozyUITests:
-    type: bundle.ui-test
+    type: bundle.ui-testing
     platform: iOS
     deploymentTarget: "17.0"
     sources:
