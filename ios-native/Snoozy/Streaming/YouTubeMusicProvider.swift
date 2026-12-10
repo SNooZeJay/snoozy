@@ -679,7 +679,7 @@ public enum YouTubeMusicProvider {
             ?? audio.highestAudioBitrateStream()
 
         guard let stream = preferred else {
-            throw StreamingError.unsupportedContent
+            throw StreamingError.noAudioStream
         }
         // Videos with preroll ads only serve the stream after a short wait;
         // downloading earlier returns HTTP 403 (YouTubeKit README example 1).
