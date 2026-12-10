@@ -660,12 +660,12 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func stopStreamingPlayer() {
-        if let streamingEndObserver {
-            NotificationCenter.default.removeObserver(streamingEndObserver)
+        if let observer = streamingEndObserver {
+            NotificationCenter.default.removeObserver(observer)
             streamingEndObserver = nil
         }
-        if let streamingFailureObserver {
-            NotificationCenter.default.removeObserver(streamingFailureObserver)
+        if let failureObserver = streamingFailureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
             streamingFailureObserver = nil
         }
         streamingPlayer?.pause()
