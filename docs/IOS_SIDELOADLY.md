@@ -15,7 +15,7 @@ This guide explains how to build the unsigned `Snoozy-iOS-Sideloadly.ipa` for fr
 
 ## 2. Build the `.ipa` on GitHub Actions (Free macOS Runner)
 
-Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on macOS, this repository includes `.github/workflows/ios-sideloadly-ipa.yml` to compile and package `Snoozy-iOS-Sideloadly.ipa` automatically on GitHub's `macos-26` runner.
+Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on macOS, this repository includes `.github/workflows/ios-sideloadly-ipa.yml` to compile and package `Snoozy-iOS-Sideloadly.ipa` automatically on GitHub's `macos-15` runner.
 
 ### Step-by-Step Build Instructions
 
@@ -31,7 +31,7 @@ Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on m
    ```
 3. Open your GitHub repository in the browser and click the **Actions** tab.
 4. Select **Build Snoozy iOS Sideloadly IPA** in the left sidebar.
-5. Wait roughly 2 to 3 minutes for the workflow run to finish (it runs XcodeGen, builds the `Release` `iphoneos` app with `CODE_SIGNING_ALLOWED=NO`, and packages `Payload/Snoozy.app` into `Snoozy-iOS-Sideloadly.ipa`). Unit tests run in the separate **iOS Unit Tests** workflow.
+5. Wait for the workflow to finish. It installs XcodeGen, runs `SnoozyTests`, builds the `Release` `iphoneos` app with `CODE_SIGNING_ALLOWED=NO`, and packages `Payload/Snoozy.app` into `Snoozy-iOS-Sideloadly.ipa`.
 6. Scroll to the **Artifacts** section at the bottom of the workflow summary page and download **`Snoozy-iOS-Sideloadly-IPA`**, then unzip it to get **`Snoozy-iOS-Sideloadly.ipa`**.
 
 ---
