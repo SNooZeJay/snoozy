@@ -389,7 +389,7 @@ public struct HomeScreen: View {
                                 onMenu: { onSelectTrackForMenu(item.track) },
                                 onPlayNext: { playback.playNext(item.track) },
                                 onAddToQueue: { playback.addToQueue(item.track) },
-                                onToggleFavorite: { repository.toggleFavorite(item.track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(item.track) }
                             )
                         }
                     }

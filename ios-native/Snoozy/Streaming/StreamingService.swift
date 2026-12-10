@@ -6,6 +6,7 @@ import Foundation
 @MainActor
 public final class StreamingService: ObservableObject {
     public let cache: StreamCache
+    public let providers: [MusicStreamingProvider] = [YouTubeMusicStreamingProvider()]
 
     @Published public private(set) var sections: [OnlineTrackSection] = []
     @Published public private(set) var providerStates: [MusicProviderID: StreamingProviderState] = [:]
@@ -56,9 +57,9 @@ public final class StreamingService: ObservableObject {
         let prefs = repository.preferences
         var jobs: [ProviderJob] = []
 
-        if prefs.youtubeEnabled {
-            jobs.append(ProviderJob(id: .youTube) {
-                try await YouTubeMusicProvider.search(query: trimmed, limit: 25)
+        for provider in providers where isEnabled(provider.id, prefs: prefs) {
+            jobs.append(ProviderJob(id: provider.id) {
+                try await provider.search(query: trimmed, limit: 25)
             })
         }
 
@@ -133,6 +134,27 @@ public final class StreamingService: ObservableObject {
 
     // MARK: - Cache
 
+    /// Downloads a remote track to the stream cache for offline playback.
+    /// Streaming playback already caches on play; this is the explicit path.
+    public func downloadForOffline(_ track: Track) async {
+        guard track.isRemote else { return }
+        if cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) != nil {
+            repository.bannerMessage = "\"\(track.title)\" is already downloaded."
+            return
+        }
+
+        repository.bannerMessage = "Downloading \"\(track.title)\"…"
+        do {
+            let url = try await YouTubeMusicProvider.streamURL(for: track)
+            _ = try await cache.localFile(for: url, identifier: track.onlineCacheKey)
+            repository.bannerMessage = "Downloaded \"\(track.title)\" for offline playback."
+            refreshCacheSize()
+        } catch {
+            repository.bannerMessage = "Download failed: \(error.localizedDescription)"
+            repository.logError(category: "StreamCache", message: error.localizedDescription, trackId: track.id)
+        }
+    }
+
     public func refreshCacheSize() {
         cacheSizeBytes = cache.totalSizeBytes()
     }
@@ -152,6 +174,15 @@ public final class StreamingService: ObservableObject {
     }
 
     // MARK: - Availability
+
+    private func isEnabled(_ id: MusicProviderID, prefs: SnoozyPreferences) -> Bool {
+        switch id {
+        case .youTube:
+            return prefs.youtubeEnabled
+        case .audius, .applePreview, .spotify:
+            return false
+        }
+    }
 
     public var anyProviderEnabled: Bool {
         let prefs = repository.preferences

@@ -238,7 +238,7 @@ public struct SearchScreen: View {
                                     playback.addToQueue(track)
                                 },
                                 onToggleFavorite: {
-                                    repository.toggleFavorite(track.id)
+                                    repository.toggleFavorite(track)
                                 }
                             )
                         }

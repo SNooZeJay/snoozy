@@ -160,7 +160,7 @@ public struct AlbumDetailScreen: View {
                                     onMenu: { onSelectTrackForMenu(track) },
                                     onPlayNext: { playback.playNext(track) },
                                     onAddToQueue: { playback.addToQueue(track) },
-                                    onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                    onToggleFavorite: { repository.toggleFavorite(track) }
                                 )
                             }
                         }
@@ -492,7 +492,7 @@ public struct ArtistDetailScreen: View {
                                 onMenu: { onSelectTrackForMenu(track) },
                                 onPlayNext: { playback.playNext(track) },
                                 onAddToQueue: { playback.addToQueue(track) },
-                                onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(track) }
                             )
                         }
                     }
@@ -662,7 +662,7 @@ public struct OnlineAlbumDetailScreen: View {
                                     onMenu: { onSelectTrackForMenu(track) },
                                     onPlayNext: { playback.playNext(track) },
                                     onAddToQueue: { playback.addToQueue(track) },
-                                    onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                    onToggleFavorite: { repository.toggleFavorite(track) }
                                 )
                             }
                         }
@@ -790,7 +790,7 @@ public struct GenreDetailScreen: View {
                                 onMenu: { onSelectTrackForMenu(track) },
                                 onPlayNext: { playback.playNext(track) },
                                 onAddToQueue: { playback.addToQueue(track) },
-                                onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(track) }
                             )
                         }
                     }
@@ -910,7 +910,7 @@ public struct FolderDetailScreen: View {
                                 onMenu: { onSelectTrackForMenu(track) },
                                 onPlayNext: { playback.playNext(track) },
                                 onAddToQueue: { playback.addToQueue(track) },
-                                onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(track) }
                             )
                         }
                     }

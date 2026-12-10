@@ -82,8 +82,12 @@ public final class LibraryRepository: ObservableObject {
 
         let updated = store.update { state in
             state.scannedTracks = scanned
-            state.recents = state.recents.filter { validIds.contains($0) }
-            state.favoriteTrackIds = state.favoriteTrackIds.filter { validIds.contains($0) }
+            let recentValidIds = validIds.union(state.recentRemoteTracks.map(\.id))
+            state.recents = state.recents.filter { recentValidIds.contains($0) }
+            state.recentRemoteTracks = state.recentRemoteTracks.filter { state.recents.contains($0.id) }
+            let favoriteValidIds = validIds.union(state.favoriteRemoteTracks.map(\.id))
+            state.favoriteTrackIds = state.favoriteTrackIds.filter { favoriteValidIds.contains($0) }
+            state.favoriteRemoteTracks = state.favoriteRemoteTracks.filter { state.favoriteTrackIds.contains($0.id) }
             for idx in state.playlists.indices {
                 state.playlists[idx].trackIds = state.playlists[idx].trackIds.filter { validIds.contains($0) }
             }
@@ -102,6 +106,7 @@ public final class LibraryRepository: ObservableObject {
             state.scannedTracks.removeAll { $0.id == track.id }
             state.recents.removeAll { $0 == track.id }
             state.favoriteTrackIds.removeAll { $0 == track.id }
+            state.favoriteRemoteTracks.removeAll { $0.id == track.id }
             state.trackOverrides.removeValue(forKey: track.id)
             for idx in state.playlists.indices {
                 state.playlists[idx].trackIds.removeAll { $0 == track.id }
@@ -520,8 +525,28 @@ public final class LibraryRepository: ObservableObject {
         let updated = store.update { state in
             if let idx = state.favoriteTrackIds.firstIndex(of: trackId) {
                 state.favoriteTrackIds.remove(at: idx)
+                state.favoriteRemoteTracks.removeAll { $0.id == trackId }
             } else {
                 state.favoriteTrackIds.insert(trackId, at: 0)
+            }
+        }
+        applyPersistedState(updated)
+    }
+
+    /// Track-aware favorite toggle. Remote tracks carry no local library
+    /// entry, so a snapshot is persisted alongside the ID or the favorite
+    /// would vanish on the next scan prune and never appear in Favorites.
+    public func toggleFavorite(_ track: Track) {
+        let updated = store.update { state in
+            if let idx = state.favoriteTrackIds.firstIndex(of: track.id) {
+                state.favoriteTrackIds.remove(at: idx)
+                state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+            } else {
+                state.favoriteTrackIds.insert(track.id, at: 0)
+                if track.isRemote {
+                    state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+                    state.favoriteRemoteTracks.insert(track, at: 0)
+                }
             }
         }
         applyPersistedState(updated)
@@ -805,6 +830,23 @@ public final class LibraryRepository: ObservableObject {
         applyPersistedState(updated)
     }
 
+    /// Track-aware recent recording. Remote tracks have no local entry, so
+    /// a snapshot is persisted or the recent would vanish on the next scan.
+    public func recordRecent(_ track: Track) {
+        let updated = store.update { state in
+            state.recents = PlaybackQueueOps.pushRecent(current: state.recents, trackId: track.id)
+            if track.isRemote {
+                state.recentRemoteTracks.removeAll { $0.id == track.id }
+                state.recentRemoteTracks.insert(track, at: 0)
+                if state.recentRemoteTracks.count > 30 {
+                    state.recentRemoteTracks = Array(state.recentRemoteTracks.prefix(30))
+                }
+            }
+            state.recentRemoteTracks = state.recentRemoteTracks.filter { state.recents.contains($0.id) }
+        }
+        applyPersistedState(updated)
+    }
+
     public func recordPlay(trackId: String, durationListenedMs: Int64) {
         let entry = PlayHistoryEntry(
             id: UUID().uuidString,
@@ -960,9 +1002,15 @@ public final class LibraryRepository: ObservableObject {
         self.folderNames = foldersSet.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
 
         let favSet = Set(state.favoriteTrackIds)
-        self.favoriteTracks = self.sortedSongs.filter { favSet.contains($0.id) }
+        let localFavorites = self.sortedSongs.filter { favSet.contains($0.id) }
+        let localFavoriteIDs = Set(localFavorites.map(\.id))
+        let remoteFavorites = state.favoriteRemoteTracks.filter {
+            favSet.contains($0.id) && !localFavoriteIDs.contains($0.id)
+        }
+        self.favoriteTracks = localFavorites + remoteFavorites
 
-        let resolvedRecents = Array(state.recents.compactMap { byId[$0] }.prefix(12))
+        let recentSnapshotsById = Dictionary(state.recentRemoteTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolvedRecents = Array(state.recents.compactMap { byId[$0] ?? recentSnapshotsById[$0] }.prefix(12))
         self.recentTracks = resolvedRecents
 
         let albumsByKey = Dictionary(uniqueKeysWithValues: builtAlbums.map { ($0.id, $0) })

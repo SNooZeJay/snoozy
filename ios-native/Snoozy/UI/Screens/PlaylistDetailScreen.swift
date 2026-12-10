@@ -266,7 +266,7 @@ public struct PlaylistDetailScreen: View {
                                             },
                                             onPlayNext: { playback.playNext(track) },
                                             onAddToQueue: { playback.addToQueue(track) },
-                                            onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                            onToggleFavorite: { repository.toggleFavorite(track) }
                                         )
                                     }
                                     .background(

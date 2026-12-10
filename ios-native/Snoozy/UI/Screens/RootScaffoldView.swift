@@ -271,8 +271,9 @@ public struct RootScaffoldView: View {
                 onPlayNext: { playback.playNext(track) },
                 onAddToQueue: { playback.addToQueue(track) },
                 onAddToPlaylist: { playlistTargetTrack = track },
-                onToggleFavorite: { repository.toggleFavorite(track.id) },
+                onToggleFavorite: { repository.toggleFavorite(track) },
                 onEditMetadata: { metadataTargetTrack = track },
+                onDownloadOffline: { Task { await streaming.downloadForOffline(track) } },
                 onDeleteTrack: { repository.deleteTrack(track) }
             )
         }
@@ -395,7 +396,7 @@ public struct RootScaffoldView: View {
                             artworkNamespace: artworkNamespace,
                             onOpenPlayer: { showFullPlayer = true },
                             onTogglePlay: { playback.togglePlayback() },
-                            onToggleFavorite: { repository.toggleFavorite(active.id) },
+                            onToggleFavorite: { repository.toggleFavorite(active) },
                             onNext: { playback.next() },
                             onPrevious: { playback.previous() }
                         )
@@ -422,7 +423,7 @@ public struct RootScaffoldView: View {
                             artworkNamespace: artworkNamespace,
                             onOpenPlayer: { showFullPlayer = true },
                             onTogglePlay: { playback.togglePlayback() },
-                            onToggleFavorite: { repository.toggleFavorite(active.id) },
+                            onToggleFavorite: { repository.toggleFavorite(active) },
                             onNext: { playback.next() },
                             onPrevious: { playback.previous() }
                         )

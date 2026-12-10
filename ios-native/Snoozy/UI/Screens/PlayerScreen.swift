@@ -342,7 +342,7 @@ public struct PlayerScreen: View {
                 SnoozyGlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         Button {
-                            repository.toggleFavorite(track.id)
+                            repository.toggleFavorite(track)
                         } label: {
                             Image(systemName: isFav ? "star.fill" : "star")
                                 .font(.system(size: 15, weight: .bold))
@@ -401,7 +401,7 @@ public struct PlayerScreen: View {
             .buttonStyle(.plain)
 
             Button {
-                repository.toggleFavorite(track.id)
+                repository.toggleFavorite(track)
             } label: {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 14, weight: .bold))
@@ -435,7 +435,7 @@ public struct PlayerScreen: View {
                     Label("Add to a Playlist…", systemImage: "music.note.list")
                 }
                 Button {
-                    repository.toggleFavorite(track.id)
+                    repository.toggleFavorite(track)
                 } label: {
                     Label(
                         isFav ? "Undo Favorite" : "Favorite",

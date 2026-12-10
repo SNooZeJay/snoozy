@@ -48,6 +48,7 @@ public struct TrackActionsSheetView: View {
     public let onAddToPlaylist: () -> Void
     public let onToggleFavorite: () -> Void
     public let onEditMetadata: () -> Void
+    public var onDownloadOffline: (() -> Void)? = nil
     public var onDeleteTrack: (() -> Void)? = nil
     @State private var showDeleteConfirm: Bool = false
     @Environment(\.dismiss) private var dismiss
@@ -99,6 +100,12 @@ public struct TrackActionsSheetView: View {
                         ) {
                             onToggleFavorite()
                             dismiss()
+                        }
+                        if track.isRemote, let onDownloadOffline {
+                            sheetActionRow(icon: "arrow.down.circle.fill", title: "Download for Offline") {
+                                onDownloadOffline()
+                                dismiss()
+                            }
                         }
                         sheetActionRow(icon: "slider.horizontal.3", title: "Edit song metadata") {
                             dismiss()

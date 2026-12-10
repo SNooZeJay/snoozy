@@ -744,7 +744,7 @@ public struct LibraryScreen: View {
                             onMenu: { onSelectTrackForMenu(track) },
                             onPlayNext: { playback.playNext(track) },
                             onAddToQueue: { playback.addToQueue(track) },
-                            onToggleFavorite: { repository.toggleFavorite(track.id) }
+                            onToggleFavorite: { repository.toggleFavorite(track) }
                         )
                     }
                 }
@@ -1320,7 +1320,7 @@ public struct LibraryScreen: View {
                                 onMenu: { onSelectTrackForMenu(track) },
                                 onPlayNext: { playback.playNext(track) },
                                 onAddToQueue: { playback.addToQueue(track) },
-                                onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(track) }
                             )
                         }
                     }
