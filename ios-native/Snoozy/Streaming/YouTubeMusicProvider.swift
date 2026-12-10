@@ -668,7 +668,9 @@ public enum YouTubeMusicProvider {
     }
 
     public static func streamURL(videoID: String) async throws -> URL {
-        let video = YouTube(videoID: videoID)
+        // Local JavaScript extraction first; the remote fallback covers
+        // runs where local solving fails (player changes, simulator, region).
+        let video = YouTube(videoID: videoID, methods: [.local, .remote])
         let streams = try await video.streams
         let audio = streams.filterAudioOnly()
         let preferred = audio
