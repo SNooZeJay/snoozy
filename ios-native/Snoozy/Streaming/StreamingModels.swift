@@ -245,8 +245,8 @@ public protocol MusicStreamingProvider: Sendable {
     func search(query: String, limit: Int) async throws -> [OnlineTrack]
 }
 
-/// YouTube Music through the keyless InnerTube catalog and YouTubeKit
-/// stream resolution.
+/// YouTube Music through the keyless InnerTube catalog and player stream
+/// resolution.
 public struct YouTubeMusicStreamingProvider: MusicStreamingProvider {
     public init() {}
 
@@ -295,6 +295,7 @@ public enum StreamingError: LocalizedError, Equatable {
     case unsupportedContent
     case noAudioStream
     case streamResolutionTimedOut
+    case provider(String)
 
     public var errorDescription: String? {
         switch self {
@@ -320,6 +321,8 @@ public enum StreamingError: LocalizedError, Equatable {
             return "No playable audio stream was returned for that track."
         case .streamResolutionTimedOut:
             return "Resolving that stream took too long. Check your connection and try again."
+        case .provider(let message):
+            return message
         }
     }
 }

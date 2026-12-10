@@ -200,6 +200,9 @@ public final class StreamCache: @unchecked Sendable {
         let destination = directory.appendingPathComponent("\(key).\(ext)")
 
         let size = (try? tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else {
+            throw StreamingError.unsupportedContent
+        }
         guard Int64(size) <= Self.maxSingleFileBytes else {
             throw StreamingError.downloadTooLarge
         }

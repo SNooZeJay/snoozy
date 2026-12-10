@@ -1,10 +1,10 @@
 import Foundation
-import YouTubeKit
 
 /// Keyless YouTube Music search through the public `WEB_REMIX` InnerTube
-/// endpoint, with audio resolved on demand by YouTubeKit. No account, no API
-/// key, no OAuth. Search returns metadata only; `streamURL(for:)` is called the
-/// moment a track starts, because YouTube stream URLs expire.
+/// endpoint, with audio resolved on demand by a direct player request. No
+/// account, no API key, no OAuth. Search returns metadata only;
+/// `streamURL(for:)` is called the moment a track starts, because YouTube
+/// stream URLs expire.
 public enum YouTubeMusicProvider {
     public static let searchEndpoint = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
     public static let watchBase = "https://music.youtube.com/watch?v="
@@ -787,40 +787,221 @@ public enum YouTubeMusicProvider {
     }
 
     public static func streamURL(videoID: String, quality: StreamQualityPreference = .high) async throws -> URL {
-        // Local JavaScript extraction first; the remote fallback covers
-        // runs where local solving fails (player changes, simulator, region).
-        let video = YouTube(videoID: videoID, methods: [.local, .remote])
-        let streams = try await video.streams
-        let audio = streams.filterAudioOnly()
-        // Remote extraction can return formats whose codec metadata does not
-        // pass the audio-only filter, so fall back to the smallest
-        // progressive file that still carries an audio track.
-        let progressiveFallback = streams
-            .filter { $0.includesAudioTrack && $0.fileExtension == .mp4 }
-            .min { ($0.videoResolution ?? .max) < ($1.videoResolution ?? .max) }
-            ?? streams.filter { $0.includesAudioTrack }.highestAudioBitrateStream()
-        let preferred: YouTubeKit.Stream?
-        switch quality {
-        case .dataSaver:
-            preferred = audio
-                .filter { $0.fileExtension == .m4a }
-                .lowestAudioBitrateStream()
-                ?? audio.lowestAudioBitrateStream()
-                ?? progressiveFallback
-        case .balanced, .high:
-            preferred = audio
-                .filter { $0.fileExtension == .m4a }
-                .highestAudioBitrateStream()
-                ?? audio.highestAudioBitrateStream()
-                ?? progressiveFallback
+        let credentials = await VisitorSession.shared.credentials()
+        var failureReason = "No direct audio formats were returned."
+        for client in PlaybackClient.allCases {
+            do {
+                let response = try await playerResponse(
+                    videoID: videoID,
+                    client: client,
+                    credentials: credentials
+                )
+                if let reason = playabilityFailure(in: response) {
+                    failureReason = reason
+                    continue
+                }
+                if let url = audioURL(from: response, quality: quality) {
+                    return url
+                }
+            } catch {
+                failureReason = error.localizedDescription
+            }
+        }
+        throw StreamingError.provider("YouTube Music could not start this track. \(failureReason)")
+    }
+
+    /// The visionOS player still returns unsigned direct audio URLs. The web
+    /// clients now answer with signature ciphers that need a JavaScript
+    /// solver, the TV client is bot-gated, and the Android Music client is
+    /// rejected, so iOS and Android are the fallbacks.
+    private enum PlaybackClient: CaseIterable {
+        case visionOS
+        case iOS
+        case android
+
+        var name: String {
+            switch self {
+            case .visionOS: return "VISIONOS"
+            case .iOS: return "IOS"
+            case .android: return "ANDROID"
+            }
         }
 
-        guard let stream = preferred else {
-            throw StreamingError.noAudioStream
+        var version: String {
+            switch self {
+            case .visionOS: return "1.02"
+            case .iOS: return "20.10.4"
+            case .android: return "20.10.38"
+            }
         }
-        // Videos with preroll ads only serve the stream after a short wait;
-        // downloading earlier returns HTTP 403 (YouTubeKit README example 1).
-        try await stream.waitUntilAvailable()
-        return stream.url
+
+        var internalID: Int {
+            switch self {
+            case .visionOS: return 101
+            case .iOS: return 5
+            case .android: return 3
+            }
+        }
+
+        var userAgent: String {
+            switch self {
+            case .visionOS:
+                return "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+            case .iOS:
+                return "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            case .android:
+                return "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+            }
+        }
+
+        var context: [String: Any] {
+            var client: [String: Any] = ["clientName": name, "clientVersion": version, "hl": "en", "gl": "US"]
+            switch self {
+            case .visionOS:
+                client["deviceMake"] = "Apple"
+                client["deviceModel"] = "RealityDevice17,1"
+                client["osName"] = "visionOS"
+                client["osVersion"] = "26.5.23O471"
+            case .iOS:
+                client["deviceMake"] = "Apple"
+                client["deviceModel"] = "iPhone16,2"
+                client["osName"] = "iPhone"
+                client["osVersion"] = "18.3.2.22D82"
+            case .android:
+                client["androidSdkVersion"] = 30
+            }
+            return client
+        }
+    }
+
+    /// Player requests from a cold cookie jar are bot-gated. One home-page
+    /// fetch supplies the visitor id and the cookies that make the player
+    /// answer, and the pair survives for half an hour.
+    private actor VisitorSession {
+        static let shared = VisitorSession()
+        private var cached: (visitor: String, cookie: String, fetchedAt: Date)?
+        private let lifetime: TimeInterval = 30 * 60
+
+        func credentials() async -> (visitor: String, cookie: String) {
+            if let cached, Date().timeIntervalSince(cached.fetchedAt) < lifetime {
+                return (cached.visitor, cached.cookie)
+            }
+            let fresh = await YouTubeMusicProvider.fetchCredentials()
+            cached = (fresh.visitor, fresh.cookie, Date())
+            return fresh
+        }
+    }
+
+    private static func fetchCredentials() async -> (visitor: String, cookie: String) {
+        guard let url = URL(string: "https://www.youtube.com/") else { return ("", "") }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(PlaybackClient.visionOS.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let html = String(data: data, encoding: .utf8)
+        else { return ("", "") }
+
+        let visitor: String
+        if let start = html.range(of: "\"visitorData\":\"")?.upperBound,
+           let end = html[start...].firstIndex(of: "\"") {
+            visitor = String(html[start..<end])
+        } else {
+            visitor = ""
+        }
+        // URLSession stores the home-page cookies; pass that snapshot
+        // explicitly so the player request never depends on cookie policy.
+        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
+        let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"] ?? ""
+        return (visitor, cookie)
+    }
+
+    private static func playerResponse(
+        videoID: String,
+        client: PlaybackClient,
+        credentials: (visitor: String, cookie: String)
+    ) async throws -> [String: Any] {
+        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false") else {
+            throw StreamingError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(String(client.internalID), forHTTPHeaderField: "X-Youtube-Client-Name")
+        request.setValue(client.version, forHTTPHeaderField: "X-Youtube-Client-Version")
+        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.youtube.com/watch?v=\(videoID)", forHTTPHeaderField: "Referer")
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if !credentials.visitor.isEmpty {
+            request.setValue(credentials.visitor, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        }
+        if !credentials.cookie.isEmpty {
+            request.setValue(credentials.cookie, forHTTPHeaderField: "Cookie")
+        }
+
+        var contextClient = client.context
+        if !credentials.visitor.isEmpty {
+            contextClient["visitorData"] = credentials.visitor
+        }
+        let body: [String: Any] = [
+            "context": ["client": contextClient],
+            "videoId": videoID,
+            "contentCheckOk": true,
+            "racyCheckOk": true
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StreamingError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw StreamingError.httpStatus(http.statusCode)
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw StreamingError.decodingFailed
+        }
+        return json
+    }
+
+    private static func playabilityFailure(in response: [String: Any]) -> String? {
+        guard let status = response["playabilityStatus"] as? [String: Any],
+              let state = status["status"] as? String,
+              state != "OK"
+        else { return nil }
+        let reason = (status["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return reason?.isEmpty == false ? reason : "Playback status \(state)."
+    }
+
+    /// Internal for tests: picks a direct audio URL AVPlayer can decode.
+    /// WebM/Opus formats are skipped because AVPlayer cannot play them.
+    static func audioURL(from response: [String: Any], quality: StreamQualityPreference) -> URL? {
+        guard let streaming = response["streamingData"] as? [String: Any] else { return nil }
+        let adaptive = streaming["adaptiveFormats"] as? [[String: Any]] ?? []
+        let progressive = streaming["formats"] as? [[String: Any]] ?? []
+        var seen = Set<String>()
+        var formats: [(url: URL, bitrate: Int)] = []
+        for format in adaptive + progressive {
+            guard let mime = format["mimeType"] as? String,
+                  mime.hasPrefix("audio/mp4"),
+                  let raw = format["url"] as? String,
+                  !raw.isEmpty,
+                  seen.insert(raw).inserted,
+                  let url = URL(string: raw)
+            else { continue }
+            formats.append((url, format["bitrate"] as? Int ?? 0))
+        }
+        guard !formats.isEmpty else { return nil }
+        let sorted = formats.sorted { $0.bitrate < $1.bitrate }
+        switch quality {
+        case .dataSaver:
+            return sorted.first?.url
+        case .balanced:
+            return sorted.min { abs($0.bitrate - 96_000) < abs($1.bitrate - 96_000) }?.url
+        case .high:
+            return sorted.last?.url
+        }
     }
 }

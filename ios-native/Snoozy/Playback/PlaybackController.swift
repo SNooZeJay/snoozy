@@ -571,9 +571,11 @@ public final class PlaybackController: NSObject, ObservableObject {
                               let player = self.streamingPlayer
                         else { return }
                         let position = max(0.0, CMTimeGetSeconds(player.currentTime()))
-                        guard position.isFinite, position < max(0.0, self.durationSeconds - 1.0) else { return }
+                        guard position.isFinite else { return }
+                        if self.durationSeconds > 1, position >= self.durationSeconds - 1 { return }
+                        let shouldPlay = self.isPlaying
                         self.stopStreamingPlayer()
-                        self.startPlayer(with: fileURL, track: track, seekTo: position, autoPlay: autoPlay)
+                        self.startPlayer(with: fileURL, track: track, seekTo: position, autoPlay: shouldPlay)
                     }
                 } catch {
                     await MainActor.run {

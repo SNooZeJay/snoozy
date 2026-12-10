@@ -507,4 +507,61 @@ final class YouTubeArtistPageTests: XCTestCase {
         XCTAssertFalse(lyrics.isSynced)
         XCTAssertEqual(lyrics.lines.map(\.text), ["First line", "Second line"])
     }
+
+    func testAudioURLSelectionHonorsQualityAndSkipsWebM() {
+        let response: [String: Any] = [
+            "streamingData": [
+                "adaptiveFormats": [
+                    [
+                        "itag": 251,
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 146_584,
+                        "url": "https://example.com/opus.webm"
+                    ],
+                    [
+                        "itag": 139,
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"",
+                        "bitrate": 50_560,
+                        "url": "https://example.com/low.m4a"
+                    ],
+                    [
+                        "itag": 140,
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 131_084,
+                        "url": "https://example.com/high.m4a"
+                    ]
+                ]
+            ]
+        ]
+
+        XCTAssertEqual(
+            YouTubeMusicProvider.audioURL(from: response, quality: .dataSaver)?.lastPathComponent,
+            "low.m4a"
+        )
+        XCTAssertEqual(
+            YouTubeMusicProvider.audioURL(from: response, quality: .high)?.lastPathComponent,
+            "high.m4a"
+        )
+        XCTAssertEqual(
+            YouTubeMusicProvider.audioURL(from: response, quality: .balanced)?.lastPathComponent,
+            "high.m4a"
+        )
+    }
+
+    func testAudioURLSelectionRejectsCipherOnlyFormats() {
+        let response: [String: Any] = [
+            "streamingData": [
+                "adaptiveFormats": [
+                    [
+                        "itag": 140,
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 131_084,
+                        "signatureCipher": "s=abc"
+                    ]
+                ]
+            ]
+        ]
+
+        XCTAssertNil(YouTubeMusicProvider.audioURL(from: response, quality: .high))
+    }
 }

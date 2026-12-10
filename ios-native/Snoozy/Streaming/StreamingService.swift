@@ -145,7 +145,10 @@ public final class StreamingService: ObservableObject {
 
         repository.bannerMessage = "Downloading \"\(track.title)\"…"
         do {
-            let url = try await YouTubeMusicProvider.streamURL(for: track)
+            let url = try await YouTubeMusicProvider.streamURL(
+                for: track,
+                quality: repository.preferences.streamQuality
+            )
             _ = try await cache.localFile(for: url, identifier: track.onlineCacheKey)
             repository.bannerMessage = "Downloaded \"\(track.title)\" for offline playback."
             refreshCacheSize()
