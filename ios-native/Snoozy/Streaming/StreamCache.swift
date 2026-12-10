@@ -193,7 +193,10 @@ public final class StreamCache: @unchecked Sendable {
             throw StreamingError.unsupportedContent
         }
 
-        let ext = Self.fileExtension(mimeType: mime, fallbackURL: remoteURL.pathExtension)
+        var ext = Self.fileExtension(mimeType: mime, fallbackURL: remoteURL.pathExtension)
+        if ext == "audio" {
+            ext = Self.sniffedExtension(of: tempURL) ?? ext
+        }
         let destination = directory.appendingPathComponent("\(key).\(ext)")
 
         let size = (try? tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -245,6 +248,21 @@ public final class StreamCache: @unchecked Sendable {
                 total -= file.size
             }
         }
+    }
+
+    /// Container sniff for downloads that arrive without a usable MIME type
+    /// or URL extension (remote-extracted streams), so the cached file gets
+    /// an extension the audio engine recognizes.
+    private static func sniffedExtension(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 12), header.count >= 12 else { return nil }
+
+        let box = String(bytes: header[4..<8], encoding: .ascii)
+        if box == "ftyp" { return "m4a" }
+        if header.starts(with: [0x4F, 0x67, 0x67, 0x53]) { return "ogg" }
+        if header.starts(with: [0x52, 0x49, 0x46, 0x46]) { return "wav" }
+        return nil
     }
 
     private static func fileExtension(mimeType: String, fallbackURL: String) -> String {

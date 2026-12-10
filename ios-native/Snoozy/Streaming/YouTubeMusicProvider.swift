@@ -673,10 +673,17 @@ public enum YouTubeMusicProvider {
         let video = YouTube(videoID: videoID, methods: [.local, .remote])
         let streams = try await video.streams
         let audio = streams.filterAudioOnly()
+        // Remote extraction can return formats whose codec metadata does not
+        // pass the audio-only filter, so fall back to the smallest
+        // progressive file that still carries an audio track.
         let preferred = audio
             .filter { $0.fileExtension == .m4a }
             .highestAudioBitrateStream()
             ?? audio.highestAudioBitrateStream()
+            ?? streams
+                .filter { $0.includesAudioTrack && $0.fileExtension == .mp4 }
+                .min { ($0.videoResolution ?? .max) < ($1.videoResolution ?? .max) }
+            ?? streams.filter { $0.includesAudioTrack }.highestAudioBitrateStream()
 
         guard let stream = preferred else {
             throw StreamingError.noAudioStream
