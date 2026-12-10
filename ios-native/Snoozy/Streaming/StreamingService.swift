@@ -8,17 +8,14 @@ public final class StreamingService: ObservableObject {
     public let cache: StreamCache
 
     @Published public private(set) var sections: [OnlineTrackSection] = []
-    @Published public private(set) var trendingTracks: [OnlineTrack] = []
     @Published public private(set) var providerStates: [MusicProviderID: StreamingProviderState] = [:]
     @Published public private(set) var isSearching: Bool = false
-    @Published public private(set) var isTrendingLoading: Bool = false
     @Published public private(set) var lastQuery: String = ""
     @Published public private(set) var cacheSizeBytes: Int64 = 0
 
     private let repository: LibraryRepository
     private var searchGeneration = 0
     private var cancellables = Set<AnyCancellable>()
-    private var didAttemptTrending = false
 
     public init(
         repository: LibraryRepository,
@@ -59,11 +56,6 @@ public final class StreamingService: ObservableObject {
         let prefs = repository.preferences
         var jobs: [ProviderJob] = []
 
-        if prefs.audiusEnabled {
-            jobs.append(ProviderJob(id: .audius) {
-                try await AudiusProvider.search(query: trimmed, limit: 25)
-            })
-        }
         if prefs.youtubeEnabled {
             jobs.append(ProviderJob(id: .youTube) {
                 try await YouTubeMusicProvider.search(query: trimmed, limit: 25)
@@ -139,27 +131,6 @@ public final class StreamingService: ObservableObject {
         refreshCacheSize()
     }
 
-    // MARK: - Trending
-
-    public func loadTrendingIfNeeded() async {
-        guard !didAttemptTrending else { return }
-        guard repository.preferences.audiusEnabled else { return }
-        didAttemptTrending = true
-        isTrendingLoading = true
-        do {
-            trendingTracks = try await AudiusProvider.trending(limit: 20)
-            providerStates[.audius] = .ready(count: trendingTracks.count)
-        } catch {
-            providerStates[.audius] = .failed(message: error.localizedDescription)
-        }
-        isTrendingLoading = false
-    }
-
-    public func retryTrending() async {
-        didAttemptTrending = false
-        await loadTrendingIfNeeded()
-    }
-
     // MARK: - Cache
 
     public func refreshCacheSize() {
@@ -184,7 +155,7 @@ public final class StreamingService: ObservableObject {
 
     public var anyProviderEnabled: Bool {
         let prefs = repository.preferences
-        return prefs.youtubeEnabled || prefs.audiusEnabled
+        return prefs.youtubeEnabled
     }
 
     public var cacheLimitLabel: String {

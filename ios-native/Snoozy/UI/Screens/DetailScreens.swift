@@ -216,10 +216,12 @@ public struct ArtistDetailScreen: View {
     @ObservedObject public var playback: PlaybackController
     public let theme: SnoozyThemeColors
     public let onOpenAlbum: (String) -> Void
+    public let onOpenOnlineAlbum: (OnlineAlbum) -> Void
     public let onSelectTrackForMenu: (Track) -> Void
     @State private var showEditSheet: Bool = false
     @State private var currentArtistName: String
     @State private var onlineTracks: [Track] = []
+    @State private var onlinePage: YouTubeArtistPage?
     @State private var isLoadingOnlineTracks: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.snoozyLayout) private var layout
@@ -230,6 +232,7 @@ public struct ArtistDetailScreen: View {
         playback: PlaybackController,
         theme: SnoozyThemeColors,
         onOpenAlbum: @escaping (String) -> Void,
+        onOpenOnlineAlbum: @escaping (OnlineAlbum) -> Void = { _ in },
         onSelectTrackForMenu: @escaping (Track) -> Void
     ) {
         self.artistName = artistName
@@ -237,6 +240,7 @@ public struct ArtistDetailScreen: View {
         self.playback = playback
         self.theme = theme
         self.onOpenAlbum = onOpenAlbum
+        self.onOpenOnlineAlbum = onOpenOnlineAlbum
         self.onSelectTrackForMenu = onSelectTrackForMenu
         _currentArtistName = State(initialValue: artistName)
     }
@@ -255,28 +259,91 @@ public struct ArtistDetailScreen: View {
         LibraryRepository.sortAlbums(repository.albumsForArtist(currentArtistName), by: repository.albumSort)
     }
 
+    private var artistHeaderSubtitle: String {
+        if let page = onlinePage {
+            var parts: [String] = []
+            if let monthly = page.monthlyListeners, !monthly.isEmpty {
+                parts.append(monthly.contains("monthly") ? monthly : "\(monthly) monthly listeners")
+            } else if let subscribers = page.subscriberText, !subscribers.isEmpty {
+                parts.append(subscribers)
+            }
+            parts.append(SnoozyFormat.countLabel(tracks.count, "song", "songs"))
+            let releaseCount = page.albums.count + page.singles.count
+            if releaseCount > 0 {
+                parts.append(SnoozyFormat.countLabel(releaseCount, "release", "releases"))
+            }
+            return parts.joined(separator: " · ")
+        }
+        return "\(SnoozyFormat.countLabel(tracks.count, "song", "songs")) · \(SnoozyFormat.countLabel(albums.count, "album", "albums"))"
+    }
+
     private func loadOnlineTracksIfNeeded() async {
         guard localTracks.isEmpty, onlineTracks.isEmpty, !isLoadingOnlineTracks else { return }
         let prefs = repository.preferences
-        guard prefs.youtubeEnabled || prefs.audiusEnabled else { return }
+        guard prefs.youtubeEnabled else { return }
 
         isLoadingOnlineTracks = true
         defer { isLoadingOnlineTracks = false }
 
-        var results: [OnlineTrack] = []
-        if prefs.youtubeEnabled {
-            results += (try? await YouTubeMusicProvider.search(query: currentArtistName, limit: 25)) ?? []
-        }
-        if prefs.audiusEnabled {
-            results += (try? await AudiusProvider.search(query: currentArtistName, limit: 25)) ?? []
+        let filter = prefs.explicitContentFilter
+
+        if let page = try? await YouTubeMusicProvider.artistPage(artistName: currentArtistName) {
+            onlinePage = page
+            onlineTracks = page.songs
+                .filter { filter.allows(explicit: $0.isExplicit) }
+                .map(\.asTrack)
+            return
         }
 
-        let filter = prefs.explicitContentFilter
+        let results = (try? await YouTubeMusicProvider.search(query: currentArtistName, limit: 25)) ?? []
         let allowed = results.filter { filter.allows(explicit: $0.isExplicit) }
         let matching = allowed.filter {
             $0.artist.localizedCaseInsensitiveContains(currentArtistName)
         }
         onlineTracks = (matching.isEmpty ? allowed : matching).map(\.asTrack)
+    }
+
+    @ViewBuilder
+    private func onlineAlbumShelf(title: String, albums: [OnlineAlbum]) -> some View {
+        if !albums.isEmpty {
+            Text(title)
+                .font(SnoozyTypography.title(layout.sectionTitleSize))
+                .foregroundStyle(theme.ink)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(albums) { album in
+                        Button {
+                            onOpenOnlineAlbum(album)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SnoozyArtworkView(
+                                    artworkPath: nil,
+                                    remoteArtworkURL: album.artworkURL,
+                                    size: layout.shelfItemSize,
+                                    cornerRadius: 14,
+                                    theme: theme
+                                )
+                                .shadow(color: Color.black.opacity(0.24), radius: 8, x: 0, y: 4)
+                                Text(album.title)
+                                    .font(SnoozyTypography.body(14, bold: true))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                if let year = album.year {
+                                    Text(year)
+                                        .font(SnoozyTypography.footnote(12))
+                                        .foregroundStyle(theme.inkMuted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: layout.shelfItemSize)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .snoozyHorizontalScrollZone(id: "artist-online-\(title)")
+        }
     }
 
     public var body: some View {
@@ -317,7 +384,7 @@ public struct ArtistDetailScreen: View {
                     SnoozyArtworkView(
                         artworkPath: repository.artistOverrideArtwork(for: currentArtistName)
                             ?? tracks.compactMap(\.artworkPath).first,
-                        remoteArtworkURL: tracks.first?.remoteArtworkURL,
+                        remoteArtworkURL: onlinePage?.imageURL ?? tracks.first?.remoteArtworkURL,
                         size: 76,
                         cornerRadius: 38,
                         theme: theme
@@ -329,7 +396,7 @@ public struct ArtistDetailScreen: View {
                             .font(SnoozyTypography.display(26))
                             .foregroundStyle(theme.ink)
                             .lineLimit(2)
-                        Text("\(SnoozyFormat.countLabel(tracks.count, "song", "songs")) · \(SnoozyFormat.countLabel(albums.count, "album", "albums"))")
+                        Text(artistHeaderSubtitle)
                             .font(SnoozyTypography.footnote(13))
                             .foregroundStyle(theme.inkMuted)
                     }
@@ -388,6 +455,11 @@ public struct ArtistDetailScreen: View {
                     .snoozyHorizontalScrollZone(id: "artist-albums-shelf")
                 }
 
+                if let onlinePage {
+                    onlineAlbumShelf(title: "Albums", albums: onlinePage.albums)
+                    onlineAlbumShelf(title: "Singles & EPs", albums: onlinePage.singles)
+                }
+
                 Text("Songs")
                     .font(SnoozyTypography.title(layout.sectionTitleSize))
                     .foregroundStyle(theme.ink)
@@ -409,6 +481,7 @@ public struct ArtistDetailScreen: View {
                             SnoozyTrackRowView(
                                 track: track,
                                 subtitle: track.album,
+                                trackNumberBadge: localTracks.isEmpty ? index + 1 : nil,
                                 isActive: playback.activeTrack?.id == track.id,
                                 isFavorite: repository.isFavorite(track.id),
                                 showTopSeparator: index > 0,
@@ -448,6 +521,187 @@ public struct ArtistDetailScreen: View {
                 onSaved: { currentArtistName = $0 }
             )
         }
+    }
+}
+
+public struct OnlineAlbumDetailScreen: View {
+    public let album: OnlineAlbum
+    @ObservedObject public var repository: LibraryRepository
+    @ObservedObject public var playback: PlaybackController
+    public let theme: SnoozyThemeColors
+    public let onSelectTrackForMenu: (Track) -> Void
+    @State private var resolvedAlbum: OnlineAlbum?
+    @State private var songs: [Track] = []
+    @State private var isLoadingSongs: Bool = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.snoozyLayout) private var layout
+
+    public init(
+        album: OnlineAlbum,
+        repository: LibraryRepository,
+        playback: PlaybackController,
+        theme: SnoozyThemeColors,
+        onSelectTrackForMenu: @escaping (Track) -> Void
+    ) {
+        self.album = album
+        self.repository = repository
+        self.playback = playback
+        self.theme = theme
+        self.onSelectTrackForMenu = onSelectTrackForMenu
+    }
+
+    private var displayAlbum: OnlineAlbum {
+        resolvedAlbum ?? album
+    }
+
+    private var albumSubtitle: String {
+        var parts: [String] = []
+        if let kindLabel = displayAlbum.kindLabel {
+            parts.append(kindLabel)
+        }
+        if !displayAlbum.artistName.isEmpty {
+            parts.append(displayAlbum.artistName)
+        }
+        if let year = displayAlbum.year {
+            parts.append(year)
+        }
+        return parts.isEmpty ? "YouTube Music" : parts.joined(separator: " · ")
+    }
+
+    public var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 10) {
+                    LiquidGlassIconButton(
+                        systemImage: "chevron.left",
+                        accessibilityLabel: "Back",
+                        size: layout.headerButtonSize,
+                        theme: theme,
+                        preferences: repository.preferences
+                    ) {
+                        dismiss()
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 16) {
+                    SnoozyArtworkView(
+                        artworkPath: nil,
+                        remoteArtworkURL: displayAlbum.artworkURL,
+                        size: 76,
+                        cornerRadius: 14,
+                        theme: theme
+                    )
+                    .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 5)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(displayAlbum.title)
+                            .font(SnoozyTypography.display(26))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(2)
+                        Text(albumSubtitle)
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                }
+
+                SnoozyCollectionActionsRow(
+                    playLabel: "Play \(displayAlbum.title)",
+                    shuffleLabel: "Shuffle \(displayAlbum.title)",
+                    isEnabled: !songs.isEmpty,
+                    theme: theme,
+                    preferences: repository.preferences,
+                    onPlay: {
+                        if let first = songs.first {
+                            playback.playTrack(first, queue: songs, shuffleOverride: false)
+                        }
+                    },
+                    onShuffle: {
+                        let shuffled = songs.shuffled()
+                        if let first = shuffled.first {
+                            playback.playTrack(first, queue: shuffled, shuffleOverride: true)
+                        }
+                    }
+                )
+
+                Text("Songs")
+                    .font(SnoozyTypography.title(layout.sectionTitleSize))
+                    .foregroundStyle(theme.ink)
+
+                if isLoadingSongs && songs.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(theme.accent)
+                        Text("Loading songs…")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(.vertical, 6)
+                } else if songs.isEmpty {
+                    Text("No songs found for this album yet.")
+                        .font(SnoozyTypography.footnote(13))
+                        .foregroundStyle(theme.inkMuted)
+                }
+
+                if !songs.isEmpty {
+                    SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
+                                SnoozyTrackRowView(
+                                    track: track,
+                                    subtitle: track.artist,
+                                    trackNumberBadge: index + 1,
+                                    isActive: playback.activeTrack?.id == track.id,
+                                    isFavorite: repository.isFavorite(track.id),
+                                    showTopSeparator: index > 0,
+                                    isGrouped: true,
+                                    theme: theme,
+                                    preferences: repository.preferences,
+                                    onTap: { playback.playTrack(track, queue: songs) },
+                                    onMenu: { onSelectTrackForMenu(track) },
+                                    onPlayNext: { playback.playNext(track) },
+                                    onAddToQueue: { playback.addToQueue(track) },
+                                    onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, layout.horizontalPadding)
+            .padding(.top, layout.isLandscape ? 8 : 10)
+            .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
+        }
+        .background(
+            LiquidAuraBackgroundView(
+                theme: theme,
+                palette: playback.activePalette,
+                preferences: repository.preferences,
+                audioLevels: playback.audioLevels
+            )
+        )
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await loadAlbumIfNeeded() }
+    }
+
+    private func loadAlbumIfNeeded() async {
+        guard songs.isEmpty, !isLoadingSongs else { return }
+        isLoadingSongs = true
+        defer { isLoadingSongs = false }
+
+        guard let page = try? await YouTubeMusicProvider.albumPage(
+            browseID: album.id,
+            artistName: album.artistName,
+            fallbackTitle: album.title,
+            fallbackArtworkURLString: album.artworkURLString
+        ) else { return }
+
+        resolvedAlbum = page.album
+        let filter = repository.preferences.explicitContentFilter
+        songs = page.songs
+            .filter { filter.allows(explicit: $0.isExplicit) }
+            .map(\.asTrack)
     }
 }
 

@@ -177,8 +177,8 @@ final class OnlineArtistGroupingTests: XCTestCase {
                 makeTrack(id: "dp1", artist: "Daft Punk"),
                 makeTrack(id: "b1", artist: "Bicep"),
             ]),
-            OnlineTrackSection(provider: .audius, tracks: [
-                makeTrack(id: "dp2", artist: "daft punk", provider: .audius),
+            OnlineTrackSection(provider: .youTube, tracks: [
+                makeTrack(id: "dp2", artist: "daft punk"),
             ]),
         ]
 
@@ -186,7 +186,7 @@ final class OnlineArtistGroupingTests: XCTestCase {
 
         XCTAssertEqual(groups.map(\.name), ["Daft Punk", "Bicep"])
         XCTAssertEqual(groups.first?.tracks.map(\.id), ["dp1", "dp2"])
-        XCTAssertEqual(groups.first?.providers, [.youTube, .audius])
+        XCTAssertEqual(groups.first?.providers, [.youTube])
     }
 
     func testExcludesGenericAndExcludedArtists() {
@@ -201,5 +201,284 @@ final class OnlineArtistGroupingTests: XCTestCase {
         let groups = OnlineArtistGrouping.groups(from: sections, excluding: ["local act"])
 
         XCTAssertTrue(groups.isEmpty)
+    }
+}
+
+final class YouTubeArtistPageTests: XCTestCase {
+    private let searchFixture = """
+    {
+      "contents": {
+        "tabbedSearchResultsRenderer": {
+          "tabs": [
+            {
+              "tabRenderer": {
+                "content": {
+                  "sectionListRenderer": {
+                    "contents": [
+                      {
+                        "musicCardShelfRenderer": {
+                          "title": { "runs": [{ "text": "Daft Punk" }] },
+                          "subtitle": { "runs": [{ "text": "Artist • 68.5M monthly audience" }] },
+                          "thumbnail": {
+                            "musicThumbnailRenderer": {
+                              "thumbnail": {
+                                "thumbnails": [
+                                  { "url": "https://example.com/artist=w60-h60-p-l90-rj", "width": 60, "height": 60 },
+                                  { "url": "https://example.com/artist=w120-h120-p-l90-rj", "width": 120, "height": 120 }
+                                ]
+                              }
+                            }
+                          },
+                          "onTap": {
+                            "browseEndpoint": { "browseId": "UCRr1xG_2WIDs18a6cIiCxeA" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+    """
+
+    private let artistBrowseFixture = """
+    {
+      "header": {
+        "musicImmersiveHeaderRenderer": {
+          "title": { "runs": [{ "text": "Daft Punk" }] },
+          "monthlyListenerCount": { "runs": [{ "text": "68.5M monthly audience" }] },
+          "subscriptionButton": {
+            "subscribeButtonRenderer": {
+              "subscriberCountText": { "runs": [{ "text": "42M subscribers" }] }
+            }
+          },
+          "thumbnail": {
+            "musicThumbnailRenderer": {
+              "thumbnail": {
+                "thumbnails": [
+                  { "url": "https://example.com/banner=w226-h226", "width": 226, "height": 226 }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "contents": {
+        "singleColumnBrowseResultsRenderer": {
+          "tabs": [
+            {
+              "tabRenderer": {
+                "content": {
+                  "sectionListRenderer": {
+                    "contents": [
+                      {
+                        "musicShelfRenderer": {
+                          "title": { "runs": [{ "text": "Top songs" }] },
+                          "contents": [
+                            {
+                              "musicResponsiveListItemRenderer": {
+                                "flexColumns": [
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Instant Crush" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Daft Punk" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "1.2B plays" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Random Access Memories" }] } } }
+                                ],
+                                "thumbnail": {
+                                  "musicThumbnailRenderer": {
+                                    "thumbnail": {
+                                      "thumbnails": [
+                                        { "url": "https://example.com/song=w60-h60-l90-rj", "width": 60, "height": 60 }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "playlistItemData": { "videoId": "abc123" }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "musicCarouselShelfRenderer": {
+                          "header": {
+                            "musicCarouselShelfBasicHeaderRenderer": {
+                              "title": { "runs": [{ "text": "Albums" }] }
+                            }
+                          },
+                          "contents": [
+                            {
+                              "musicTwoRowItemRenderer": {
+                                "title": { "runs": [{ "text": "Random Access Memories" }] },
+                                "subtitle": { "runs": [{ "text": "2013" }] },
+                                "thumbnail": {
+                                  "musicThumbnailRenderer": {
+                                    "thumbnail": {
+                                      "thumbnails": [
+                                        { "url": "https://example.com/album=w60-h60-l90-rj", "width": 60, "height": 60 }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "navigationEndpoint": {
+                                  "browseEndpoint": { "browseId": "MPREb_test1" }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "musicCarouselShelfRenderer": {
+                          "header": {
+                            "musicCarouselShelfBasicHeaderRenderer": {
+                              "title": { "runs": [{ "text": "Singles & EPs" }] }
+                            }
+                          },
+                          "contents": [
+                            {
+                              "musicTwoRowItemRenderer": {
+                                "title": { "runs": [{ "text": "GLBTM (Studio Outtakes)" }] },
+                                "subtitle": { "runs": [{ "text": "Single • 2023" }] },
+                                "thumbnail": {
+                                  "musicThumbnailRenderer": {
+                                    "thumbnail": {
+                                      "thumbnails": [
+                                        { "url": "https://example.com/single=w60-h60-l90-rj", "width": 60, "height": 60 }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "navigationEndpoint": {
+                                  "browseEndpoint": { "browseId": "MPREb_test2" }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+    """
+
+    private let albumBrowseFixture = """
+    {
+      "contents": {
+        "singleColumnBrowseResultsRenderer": {
+          "tabs": [
+            {
+              "tabRenderer": {
+                "content": {
+                  "sectionListRenderer": {
+                    "contents": [
+                      {
+                        "musicResponsiveHeaderRenderer": {
+                          "title": { "runs": [{ "text": "Random Access Memories" }] },
+                          "subtitle": { "runs": [{ "text": "Album • 2013" }] },
+                          "thumbnail": {
+                            "musicThumbnailRenderer": {
+                              "thumbnail": {
+                                "thumbnails": [
+                                  { "url": "https://example.com/album=w544-h544-l90-rj", "width": 544, "height": 544 }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "musicShelfRenderer": {
+                          "contents": [
+                            {
+                              "musicResponsiveListItemRenderer": {
+                                "flexColumns": [
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Give Life Back to Music" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Daft Punk" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "55M plays" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "4:36" }] } } }
+                                ],
+                                "thumbnail": {
+                                  "musicThumbnailRenderer": {
+                                    "thumbnail": {
+                                      "thumbnails": [
+                                        { "url": "https://example.com/song=w60-h60-l90-rj", "width": 60, "height": 60 }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "playlistItemData": { "videoId": "xyz789" }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+    """
+
+    func testArtistCardParsesTopResult() throws {
+        let card = try XCTUnwrap(YouTubeMusicProvider.artistCard(from: Data(searchFixture.utf8)))
+        XCTAssertEqual(card.name, "Daft Punk")
+        XCTAssertEqual(card.browseID, "UCRr1xG_2WIDs18a6cIiCxeA")
+        XCTAssertEqual(card.monthlyListeners, "68.5M monthly audience")
+        XCTAssertEqual(card.imageURLString, "https://example.com/artist=w544-h544-p-l90-rj")
+    }
+
+    func testArtistPageParsesSongsAlbumsAndSingles() {
+        let page = YouTubeMusicProvider.artistPage(
+            from: Data(artistBrowseFixture.utf8),
+            browseID: "UCRr1xG_2WIDs18a6cIiCxeA",
+            cardName: "Daft Punk",
+            cardImageURLString: nil,
+            cardMonthlyListeners: nil
+        )
+
+        XCTAssertEqual(page.name, "Daft Punk")
+        XCTAssertEqual(page.monthlyListeners, "68.5M monthly audience")
+        XCTAssertEqual(page.subscriberText, "42M subscribers")
+        XCTAssertEqual(page.songs.count, 1)
+        XCTAssertEqual(page.songs.first?.id, "abc123")
+        XCTAssertEqual(page.songs.first?.album, "Random Access Memories")
+        XCTAssertEqual(page.albums.map(\.id), ["MPREb_test1"])
+        XCTAssertEqual(page.albums.first?.year, "2013")
+        XCTAssertNil(page.albums.first?.kindLabel)
+        XCTAssertEqual(page.singles.map(\.id), ["MPREb_test2"])
+        XCTAssertEqual(page.singles.first?.kindLabel, "Single")
+        XCTAssertEqual(page.singles.first?.year, "2023")
+    }
+
+    func testAlbumPageParsesHeaderAndTracklist() {
+        let page = YouTubeMusicProvider.albumPage(
+            from: Data(albumBrowseFixture.utf8),
+            browseID: "MPREb_test1",
+            artistName: "Daft Punk",
+            fallbackTitle: "Wrong Title",
+            fallbackArtworkURLString: nil
+        )
+
+        XCTAssertEqual(page.album.title, "Random Access Memories")
+        XCTAssertEqual(page.album.year, "2013")
+        XCTAssertEqual(page.album.kindLabel, "Album")
+        XCTAssertEqual(page.songs.count, 1)
+        XCTAssertEqual(page.songs.first?.title, "Give Life Back to Music")
+        XCTAssertEqual(page.songs.first?.album, "Random Access Memories")
+        XCTAssertEqual(page.songs.first?.duration ?? 0, 276, accuracy: 0.001)
     }
 }

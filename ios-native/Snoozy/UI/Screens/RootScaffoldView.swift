@@ -70,6 +70,7 @@ public enum NavigationDestination: Hashable {
     case genre(String)
     case playlist(String)
     case folder(String)
+    case onlineAlbum(OnlineAlbum)
 }
 
 public struct RootScaffoldView: View {
@@ -161,6 +162,7 @@ public struct RootScaffoldView: View {
                                     playback: playback,
                                     theme: theme,
                                     onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
+                                    onOpenOnlineAlbum: { navPath.append(NavigationDestination.onlineAlbum($0)) },
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )
                             case .genre(let genre):
@@ -182,6 +184,14 @@ public struct RootScaffoldView: View {
                             case .folder(let folderName):
                                 FolderDetailScreen(
                                     folderName: folderName,
+                                    repository: repository,
+                                    playback: playback,
+                                    theme: theme,
+                                    onSelectTrackForMenu: { menuTrack = $0 }
+                                )
+                            case .onlineAlbum(let album):
+                                OnlineAlbumDetailScreen(
+                                    album: album,
                                     repository: repository,
                                     playback: playback,
                                     theme: theme,

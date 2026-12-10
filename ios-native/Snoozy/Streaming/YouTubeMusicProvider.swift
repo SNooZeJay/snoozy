@@ -135,7 +135,19 @@ public enum YouTubeMusicProvider {
             return nil
         }
         let subtitle = flexColumnText(flexColumns.dropFirst().first) ?? ""
-        let metadata = parseSubtitle(subtitle)
+        var metadata = parseSubtitle(subtitle)
+
+        // Top-songs and album rows carry extra columns: plays, then a
+        // duration or the album name. Fold those in when present.
+        if flexColumns.count >= 4 {
+            let playsText = flexColumnText(flexColumns[2]) ?? ""
+            let fourthText = flexColumnText(flexColumns[3]) ?? ""
+            if metadata.duration == nil, let clock = parseClockDuration(fourthText) {
+                metadata.duration = clock
+            } else if playsText.contains("plays"), metadata.album.isEmpty, !fourthText.isEmpty {
+                metadata.album = fourthText
+            }
+        }
 
         let thumbnailRenderer = (row["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any]
         let thumbnails = (thumbnailRenderer?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
@@ -233,6 +245,412 @@ public enum YouTubeMusicProvider {
         let joined = runs.compactMap { $0["text"] as? String }.joined()
         let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Artist and album pages
+
+    struct ArtistCardRef {
+        var name: String
+        var imageURLString: String?
+        var monthlyListeners: String?
+        var browseID: String
+    }
+
+    private static var innerTubeContext: [String: Any] {
+        [
+            "client": [
+                "clientName": clientName,
+                "clientVersion": clientVersion,
+                "hl": "en",
+                "gl": "US"
+            ]
+        ]
+    }
+
+    private static func postInnerTube(path: String, body: [String: Any]) async throws -> Data {
+        guard let url = URL(string: "https://music.youtube.com/youtubei/v1/\(path)?prettyPrint=false") else {
+            throw StreamingError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = 25
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StreamingError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw StreamingError.httpStatus(http.statusCode)
+        }
+        guard !data.isEmpty else { throw StreamingError.emptyResponse }
+        return data
+    }
+
+    /// Resolves an artist name to their channel page: official image,
+    /// monthly audience, top songs, albums, and singles.
+    public static func artistPage(artistName: String) async throws -> YouTubeArtistPage? {
+        let name = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+
+        let searchData = try await postInnerTube(
+            path: "search",
+            body: ["context": innerTubeContext, "query": name]
+        )
+        guard let card = artistCard(from: searchData) else { return nil }
+
+        let browseData = try await postInnerTube(
+            path: "browse",
+            body: ["context": innerTubeContext, "browseId": card.browseID]
+        )
+        return artistPage(
+            from: browseData,
+            browseID: card.browseID,
+            cardName: card.name,
+            cardImageURLString: card.imageURLString,
+            cardMonthlyListeners: card.monthlyListeners
+        )
+    }
+
+    public static func albumPage(
+        browseID: String,
+        artistName: String,
+        fallbackTitle: String,
+        fallbackArtworkURLString: String?
+    ) async throws -> YouTubeAlbumPage {
+        let data = try await postInnerTube(
+            path: "browse",
+            body: ["context": innerTubeContext, "browseId": browseID]
+        )
+        return albumPage(
+            from: data,
+            browseID: browseID,
+            artistName: artistName,
+            fallbackTitle: fallbackTitle,
+            fallbackArtworkURLString: fallbackArtworkURLString
+        )
+    }
+
+    static func artistCard(from data: Data) -> ArtistCardRef? {
+        guard let root = jsonObject(from: data),
+              let shelf = firstSection(in: root, rendererKey: "musicCardShelfRenderer"),
+              let browseID = browseEndpointID(in: shelf["onTap"]) ?? browseEndpointID(in: shelf),
+              !browseID.isEmpty
+        else { return nil }
+
+        let name = runsText(shelf["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+
+        let subtitle = runsText(shelf["subtitle"])
+        let monthly = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last
+            .flatMap { $0.contains("monthly") ? $0 : nil }
+
+        return ArtistCardRef(
+            name: name,
+            imageURLString: thumbnailURL(in: shelf["thumbnail"] as? [String: Any]).map(upscaleArtwork),
+            monthlyListeners: monthly,
+            browseID: browseID
+        )
+    }
+
+    static func artistPage(
+        from data: Data,
+        browseID: String,
+        cardName: String,
+        cardImageURLString: String?,
+        cardMonthlyListeners: String?
+    ) -> YouTubeArtistPage {
+        guard let root = jsonObject(from: data) else {
+            return YouTubeArtistPage(
+                browseID: browseID,
+                name: cardName,
+                imageURLString: cardImageURLString,
+                monthlyListeners: cardMonthlyListeners,
+                subscriberText: nil,
+                songs: [],
+                albums: [],
+                singles: []
+            )
+        }
+
+        let header = headerRenderer(in: root)
+        let headerName = header.map { runsText($0["title"]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let name = headerName.isEmpty ? cardName : headerName
+        let image = header.flatMap { thumbnailURL(in: $0["foregroundThumbnail"] as? [String: Any]) }
+            ?? header.flatMap { thumbnailURL(in: $0["thumbnail"] as? [String: Any]) }
+            ?? cardImageURLString
+        let monthly = header.flatMap { monthlyListenerText(in: $0) } ?? cardMonthlyListeners
+        let subscribers = header.flatMap { subscriberText(in: $0) }
+
+        var songs: [OnlineTrack] = []
+        var seenSongIDs = Set<String>()
+        var albums: [OnlineAlbum] = []
+        var singles: [OnlineAlbum] = []
+        var seenAlbumIDs = Set<String>()
+
+        for section in sectionList(in: root) {
+            if let shelf = section["musicShelfRenderer"] as? [String: Any] {
+                for item in shelf["contents"] as? [[String: Any]] ?? [] {
+                    guard let row = item["musicResponsiveListItemRenderer"] as? [String: Any],
+                          let track = track(from: row),
+                          seenSongIDs.insert(track.id).inserted
+                    else { continue }
+                    songs.append(track)
+                }
+            }
+            if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any] {
+                let headerTitle = runsText(firstValue(in: carousel["header"], key: "title"))
+                for item in carousel["contents"] as? [[String: Any]] ?? [] {
+                    guard let row = item["musicTwoRowItemRenderer"] as? [String: Any],
+                          let album = onlineAlbum(from: row, artistName: name, sectionTitle: headerTitle),
+                          seenAlbumIDs.insert(album.id).inserted
+                    else { continue }
+                    if album.kindLabel != nil {
+                        singles.append(album)
+                    } else {
+                        albums.append(album)
+                    }
+                }
+            }
+        }
+
+        return YouTubeArtistPage(
+            browseID: browseID,
+            name: name,
+            imageURLString: image.map(upscaleArtwork),
+            monthlyListeners: monthly,
+            subscriberText: subscribers,
+            songs: songs,
+            albums: albums,
+            singles: singles
+        )
+    }
+
+    static func albumPage(
+        from data: Data,
+        browseID: String,
+        artistName: String,
+        fallbackTitle: String,
+        fallbackArtworkURLString: String?
+    ) -> YouTubeAlbumPage {
+        let fallbackAlbum = OnlineAlbum(
+            id: browseID,
+            title: fallbackTitle,
+            artistName: artistName,
+            artworkURLString: fallbackArtworkURLString
+        )
+        guard let root = jsonObject(from: data) else {
+            return YouTubeAlbumPage(album: fallbackAlbum, songs: [])
+        }
+
+        let header = headerRenderer(in: root)
+        let title = header.map { runsText($0["title"]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let subtitle = header.map { runsText($0["subtitle"]) } ?? ""
+        let parts = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let year = parts.last { $0.count == 4 && $0.allSatisfy { $0.isNumber } }
+        let kind = parts.first { ["Album", "Single", "EP"].contains($0) }
+        let headerArtwork = header.flatMap { thumbnailURL(in: $0["thumbnail"] as? [String: Any]) }
+            ?? header.flatMap { thumbnailURL(in: $0["foregroundThumbnail"] as? [String: Any]) }
+        let album = OnlineAlbum(
+            id: browseID,
+            title: title.isEmpty ? fallbackTitle : title,
+            artistName: artistName,
+            year: year,
+            kindLabel: kind,
+            artworkURLString: (headerArtwork ?? fallbackArtworkURLString).map(upscaleArtwork)
+        )
+
+        var songs: [OnlineTrack] = []
+        var seen = Set<String>()
+        for section in sectionList(in: root) {
+            for (key, value) in section {
+                guard key.hasSuffix("Renderer"), let shelf = value as? [String: Any],
+                      let items = shelf["contents"] as? [[String: Any]]
+                else { continue }
+                for item in items {
+                    guard let row = item["musicResponsiveListItemRenderer"] as? [String: Any],
+                          let track = track(from: row),
+                          seen.insert(track.id).inserted
+                    else { continue }
+                    songs.append(trackWithAlbum(track, albumTitle: album.title, artistName: artistName))
+                }
+            }
+        }
+        return YouTubeAlbumPage(album: album, songs: songs)
+    }
+
+    private static func trackWithAlbum(_ track: OnlineTrack, albumTitle: String, artistName: String) -> OnlineTrack {
+        OnlineTrack(
+            id: track.id,
+            provider: track.provider,
+            title: track.title,
+            artist: track.artist.isEmpty ? artistName : track.artist,
+            album: albumTitle,
+            duration: track.duration,
+            streamURLString: track.streamURLString,
+            artworkURLString: track.artworkURLString,
+            externalURLString: track.externalURLString,
+            isPreview: track.isPreview,
+            isExplicit: track.isExplicit
+        )
+    }
+
+    private static func onlineAlbum(from row: [String: Any], artistName: String, sectionTitle: String) -> OnlineAlbum? {
+        guard let browseID = browseEndpointID(in: row), browseID.hasPrefix("MPRE") else { return nil }
+        let title = runsText(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let subtitle = runsText(row["subtitle"])
+        let parts = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let year = parts.last { $0.count == 4 && $0.allSatisfy { $0.isNumber } }
+        var kind: String?
+        if parts.contains("Single") || sectionTitle.lowercased().contains("single") {
+            kind = "Single"
+        } else if parts.contains("EP") {
+            kind = "EP"
+        }
+
+        return OnlineAlbum(
+            id: browseID,
+            title: title,
+            artistName: artistName,
+            year: year,
+            kindLabel: kind,
+            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
+        )
+    }
+
+    private static func jsonObject(from data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func sectionList(in root: [String: Any]) -> [[String: Any]] {
+        guard let tabs = firstValue(in: root, key: "tabs") as? [[String: Any]],
+              let tab = tabs.first,
+              let content = (tab["tabRenderer"] as? [String: Any])?["content"] as? [String: Any],
+              let sections = (content["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]]
+        else { return [] }
+        return sections
+    }
+
+    private static func firstSection(in root: [String: Any], rendererKey: String) -> [String: Any]? {
+        for section in sectionList(in: root) {
+            if let shelf = section[rendererKey] as? [String: Any] {
+                return shelf
+            }
+        }
+        return nil
+    }
+
+    private static func headerRenderer(in root: [String: Any]) -> [String: Any]? {
+        let keys = [
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+            "musicResponsiveHeaderRenderer",
+            "musicDetailHeaderRenderer",
+            "musicHeaderRenderer"
+        ]
+        if let header = root["header"] as? [String: Any] {
+            for key in keys {
+                if let value = header[key] as? [String: Any] {
+                    return value
+                }
+            }
+        }
+        for key in keys {
+            if let value = firstValue(in: root["contents"], key: key) as? [String: Any] {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private static func monthlyListenerText(in header: [String: Any]) -> String? {
+        let text = runsText(header["monthlyListenerCount"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private static func subscriberText(in header: [String: Any]) -> String? {
+        guard let button = (header["subscriptionButton"] as? [String: Any])?["subscribeButtonRenderer"] as? [String: Any] else {
+            return nil
+        }
+        let short = runsText(button["subscriberCountText"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !short.isEmpty { return short }
+        let long = runsText(button["longSubscriberCountText"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return long.isEmpty ? nil : long
+    }
+
+    private static func runsText(_ object: Any?) -> String {
+        guard let dict = object as? [String: Any] else { return "" }
+        if let runs = dict["runs"] as? [[String: Any]] {
+            return runs.compactMap { $0["text"] as? String }.joined()
+        }
+        return dict["simpleText"] as? String ?? ""
+    }
+
+    private static func thumbnailURL(in thumbnailObject: [String: Any]?) -> String? {
+        guard let thumbnails = ((thumbnailObject?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]],
+              let url = thumbnails.last.flatMap({ $0["url"] as? String }),
+              !url.isEmpty
+        else { return nil }
+        return url
+    }
+
+    private static func browseEndpointID(in object: Any?) -> String? {
+        if let dict = object as? [String: Any] {
+            if let endpoint = dict["browseEndpoint"] as? [String: Any],
+               let id = endpoint["browseId"] as? String, !id.isEmpty {
+                return id
+            }
+            for value in dict.values {
+                if let id = browseEndpointID(in: value) {
+                    return id
+                }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let id = browseEndpointID(in: value) {
+                    return id
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func firstValue(in object: Any?, key: String) -> Any? {
+        if let dict = object as? [String: Any] {
+            if let value = dict[key] {
+                return value
+            }
+            for value in dict.values {
+                if let found = firstValue(in: value, key: key) {
+                    return found
+                }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let found = firstValue(in: value, key: key) {
+                    return found
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - Playback resolution

@@ -136,7 +136,7 @@ public struct OnlineArtistGroup: Equatable, Sendable {
 }
 
 public enum OnlineArtistGrouping {
-    private static let genericNames: Set<String> = ["youtube music", "audius artist", "unknown artist"]
+    private static let genericNames: Set<String> = ["youtube music", "unknown artist"]
 
     public static func groups(
         from sections: [OnlineTrackSection],
@@ -180,6 +180,62 @@ public enum OnlineArtistGrouping {
             return OnlineArtistGroup(name: name, providers: providersByKey[key] ?? [], tracks: tracks)
         }
     }
+}
+
+/// Album or single entry from a YouTube Music artist page, opened through
+/// the browse endpoint when tapped.
+public struct OnlineAlbum: Identifiable, Equatable, Sendable, Hashable {
+    public let id: String
+    public let title: String
+    public let artistName: String
+    public let year: String?
+    public let kindLabel: String?
+    public let artworkURLString: String?
+
+    public init(
+        id: String,
+        title: String,
+        artistName: String,
+        year: String? = nil,
+        kindLabel: String? = nil,
+        artworkURLString: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artistName = artistName
+        self.year = year
+        self.kindLabel = kindLabel
+        self.artworkURLString = artworkURLString
+    }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+}
+
+/// A YouTube Music artist channel page: official image, audience stats,
+/// top songs, albums, and singles.
+public struct YouTubeArtistPage: Equatable, Sendable {
+    public let browseID: String
+    public let name: String
+    public let imageURLString: String?
+    public let monthlyListeners: String?
+    public let subscriberText: String?
+    public let songs: [OnlineTrack]
+    public let albums: [OnlineAlbum]
+    public let singles: [OnlineAlbum]
+
+    public var imageURL: URL? {
+        guard let imageURLString else { return nil }
+        return URL(string: imageURLString)
+    }
+}
+
+/// One album page from the browse endpoint: header metadata plus tracklist.
+public struct YouTubeAlbumPage: Equatable, Sendable {
+    public let album: OnlineAlbum
+    public let songs: [OnlineTrack]
 }
 
 public enum StreamingProviderState: Equatable, Sendable {

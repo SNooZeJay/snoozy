@@ -87,6 +87,18 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
 
+  SnoozyUITests:
+    type: bundle.ui-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: SnoozyUITests
+    dependencies:
+      - target: Snoozy
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Snoozy:
     build:
@@ -96,3 +108,12 @@ schemes:
     test:
       targets:
         - SnoozyTests
+
+  SnoozyUITests:
+    build:
+      targets:
+        Snoozy: all
+        SnoozyUITests: [test]
+    test:
+      targets:
+        - SnoozyUITests

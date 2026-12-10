@@ -90,7 +90,6 @@ public struct SearchScreen: View {
 
                 if trimmedQuery.isEmpty {
                     recentSearchesView
-                    trendingStreamingSection
                     browseLocalCategoriesSection
                 } else {
                     searchResultsContent
@@ -604,11 +603,7 @@ public struct SearchScreen: View {
     // MARK: - Online streaming
 
     private func runOnlineSearch() async {
-        guard streaming.anyProviderEnabled else { return }
-        if trimmedQuery.isEmpty {
-            await streaming.loadTrendingIfNeeded()
-            return
-        }
+        guard streaming.anyProviderEnabled, !trimmedQuery.isEmpty else { return }
         guard trimmedQuery.count >= 2 else {
             await streaming.search(query: "")
             return
@@ -616,48 +611,6 @@ public struct SearchScreen: View {
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
         await streaming.search(query: trimmedQuery)
-    }
-
-    @ViewBuilder
-    private var trendingStreamingSection: some View {
-        if repository.preferences.audiusEnabled,
-           streaming.isTrendingLoading || !streaming.trendingTracks.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text("Trending on Audius")
-                        .font(SnoozyTypography.title(19))
-                        .foregroundStyle(theme.ink)
-                    Spacer()
-                    Text("FREE FULL TRACKS")
-                        .font(SnoozyTypography.caption(10, bold: true))
-                        .foregroundStyle(theme.accent)
-                }
-
-                if streaming.isTrendingLoading {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(theme.accent)
-                        Text("Loading free tracks…")
-                            .font(SnoozyTypography.footnote(13))
-                            .foregroundStyle(theme.inkMuted)
-                    }
-                    .frame(height: 48)
-                    .padding(.horizontal, 4)
-                } else {
-                    SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(streaming.trendingTracks.enumerated()), id: \.element.id) { index, track in
-                                onlineTrackRow(
-                                    track,
-                                    queue: streaming.trendingTracks,
-                                    showTopSeparator: index > 0
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -701,7 +654,7 @@ public struct SearchScreen: View {
                     onlineSectionCard(section: section)
                 }
 
-                Text("YouTube Music and Audius stream full tracks inside Snoozy. Every provider here is free and ad-free.")
+                Text("YouTube Music streams full tracks inside Snoozy. Everything here is free and ad-free.")
                     .font(SnoozyTypography.caption(11))
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)
@@ -770,6 +723,7 @@ public struct SearchScreen: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("\(group.name), artist")
+                            .accessibilityIdentifier("onlineArtistRow")
                         }
                     }
                 }

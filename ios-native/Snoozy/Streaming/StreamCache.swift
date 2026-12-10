@@ -44,7 +44,7 @@ public final class StreamCache: @unchecked Sendable {
     }
 
     /// Deterministic cache key for a direct media URL. The query string is part
-    /// of the key because signed CDN URLs (Audius) live there.
+    /// of the key because signed CDN URLs live there.
     public static func cacheKey(for remoteURL: URL) -> String {
         digest("url:\(remoteURL.absoluteString)")
     }

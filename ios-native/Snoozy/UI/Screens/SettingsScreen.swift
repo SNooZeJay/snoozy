@@ -274,17 +274,6 @@ public struct SettingsScreen: View {
 
                 rowDivider
 
-                streamingToggle(
-                    title: "Audius",
-                    subtitle: "Free full tracks. No account, no key, no ads.",
-                    isOn: Binding(
-                        get: { prefs.audiusEnabled },
-                        set: { enabled in repository.updatePreferences { $0.audiusEnabled = enabled } }
-                    )
-                )
-
-                rowDivider
-
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Explicit Content")
@@ -382,7 +371,7 @@ public struct SettingsScreen: View {
                 .buttonStyle(.plain)
             }
 
-            Text("YouTube Music and Audius stream full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file.")
+            Text("YouTube Music streams full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file.")
                 .font(SnoozyTypography.caption(11))
                 .foregroundStyle(theme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)

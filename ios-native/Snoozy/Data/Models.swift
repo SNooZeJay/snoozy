@@ -15,7 +15,7 @@ public enum MusicProviderID: String, Codable, CaseIterable, Identifiable, Sendab
     /// Spotify stays decodable for saved libraries but is no longer offered:
     /// in-app audio would require DRM circumvention, so it is not a free source.
     public static var allCases: [MusicProviderID] {
-        [.youTube, .audius]
+        [.youTube]
     }
 
     public var id: String { rawValue }
