@@ -67,6 +67,13 @@ public struct SearchScreen: View {
     private var matchingPlaylists: [Playlist] { searchResults.playlists }
     private var matchingGenres: [String] { searchResults.genres }
 
+    private var onlineArtistGroups: [OnlineArtistGroup] {
+        OnlineArtistGrouping.groups(
+            from: streaming.sections,
+            excluding: Set(matchingArtists)
+        )
+    }
+
     private var hasAnyMatches: Bool {
         !searchResults.isEmpty
     }
@@ -686,6 +693,10 @@ public struct SearchScreen: View {
                     .padding(.horizontal, 4)
                 }
 
+                if (selectedScope == .all || selectedScope == .artists), !onlineArtistGroups.isEmpty {
+                    onlineArtistsCard
+                }
+
                 ForEach(streaming.sections) { section in
                     onlineSectionCard(section: section)
                 }
@@ -694,6 +705,74 @@ public struct SearchScreen: View {
                     .font(SnoozyTypography.caption(11))
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var onlineArtistsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                Text("Artists")
+                    .font(SnoozyTypography.headline(15))
+                    .foregroundStyle(theme.inkMuted)
+                Spacer()
+                Text("\(onlineArtistGroups.count)")
+                    .font(SnoozyTypography.caption(11, bold: true))
+                    .foregroundStyle(theme.inkFaint)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 4)
+
+            SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(onlineArtistGroups.prefix(6).enumerated()), id: \.element.name) { index, group in
+                        VStack(spacing: 0) {
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color.white.opacity(theme.isDark ? 0.08 : 0.14))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, 78)
+                            }
+                            Button {
+                                repository.addRecentSearch(trimmedQuery)
+                                onOpenArtist(group.name)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    SnoozyArtworkView(
+                                        artworkPath: nil,
+                                        remoteArtworkURL: group.tracks.first?.artworkURL,
+                                        size: 52,
+                                        cornerRadius: 26,
+                                        theme: theme
+                                    )
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(group.name)
+                                            .font(SnoozyTypography.body(15, bold: true))
+                                            .foregroundStyle(theme.ink)
+                                            .lineLimit(1)
+                                        Text("Artist · \(group.providers.map(\.displayName).joined(separator: " · "))")
+                                            .font(SnoozyTypography.footnote(12))
+                                            .foregroundStyle(theme.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(theme.inkFaint)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(height: 64)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(group.name), artist")
+                        }
+                    }
+                }
             }
         }
     }

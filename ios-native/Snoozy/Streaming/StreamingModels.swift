@@ -127,6 +127,61 @@ public struct OnlineTrackSection: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One artist derived from online song results, used for artist rows in
+/// search. Tracks are the provider results that named this artist.
+public struct OnlineArtistGroup: Equatable, Sendable {
+    public let name: String
+    public let providers: [MusicProviderID]
+    public let tracks: [OnlineTrack]
+}
+
+public enum OnlineArtistGrouping {
+    private static let genericNames: Set<String> = ["youtube music", "audius artist", "unknown artist"]
+
+    public static func groups(
+        from sections: [OnlineTrackSection],
+        excluding artistNames: Set<String> = []
+    ) -> [OnlineArtistGroup] {
+        let excluded = Set(artistNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var order: [String] = []
+        var names: [String: String] = [:]
+        var tracksByKey: [String: [OnlineTrack]] = [:]
+        var providersByKey: [String: [MusicProviderID]] = [:]
+        var seenTrackIDs: [String: Set<String>] = [:]
+
+        for section in sections {
+            for track in section.tracks {
+                let name = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = name.lowercased()
+                guard !name.isEmpty,
+                      !genericNames.contains(key),
+                      !excluded.contains(key)
+                else { continue }
+
+                if tracksByKey[key] == nil {
+                    order.append(key)
+                    names[key] = name
+                    tracksByKey[key] = []
+                    providersByKey[key] = []
+                    seenTrackIDs[key] = []
+                }
+                let trackKey = "\(section.provider.rawValue):\(track.id)"
+                if seenTrackIDs[key]?.insert(trackKey).inserted == true {
+                    tracksByKey[key]?.append(track)
+                }
+                if providersByKey[key]?.contains(section.provider) == false {
+                    providersByKey[key]?.append(section.provider)
+                }
+            }
+        }
+
+        return order.compactMap { key in
+            guard let name = names[key], let tracks = tracksByKey[key], !tracks.isEmpty else { return nil }
+            return OnlineArtistGroup(name: name, providers: providersByKey[key] ?? [], tracks: tracks)
+        }
+    }
+}
+
 public enum StreamingProviderState: Equatable, Sendable {
     case idle
     case loading

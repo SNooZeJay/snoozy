@@ -164,3 +164,42 @@ final class StreamCacheIdentityTests: XCTestCase {
         XCTAssertFalse(ExplicitContentFilter.explicitOnly.allows(explicit: false))
     }
 }
+
+final class OnlineArtistGroupingTests: XCTestCase {
+    private func makeTrack(id: String, artist: String, provider: MusicProviderID = .youTube) -> OnlineTrack {
+        OnlineTrack(id: id, provider: provider, title: id, artist: artist, album: "Album", duration: 100)
+    }
+
+    func testGroupsByArtistInFirstSeenOrderWithProvidersMerged() {
+        let sections = [
+            OnlineTrackSection(provider: .youTube, tracks: [
+                makeTrack(id: "dp1", artist: "Daft Punk"),
+                makeTrack(id: "dp1", artist: "Daft Punk"),
+                makeTrack(id: "b1", artist: "Bicep"),
+            ]),
+            OnlineTrackSection(provider: .audius, tracks: [
+                makeTrack(id: "dp2", artist: "daft punk", provider: .audius),
+            ]),
+        ]
+
+        let groups = OnlineArtistGrouping.groups(from: sections)
+
+        XCTAssertEqual(groups.map(\.name), ["Daft Punk", "Bicep"])
+        XCTAssertEqual(groups.first?.tracks.map(\.id), ["dp1", "dp2"])
+        XCTAssertEqual(groups.first?.providers, [.youTube, .audius])
+    }
+
+    func testExcludesGenericAndExcludedArtists() {
+        let sections = [
+            OnlineTrackSection(provider: .youTube, tracks: [
+                makeTrack(id: "x1", artist: "YouTube Music"),
+                makeTrack(id: "x2", artist: "Local Act"),
+                makeTrack(id: "x3", artist: "  "),
+            ]),
+        ]
+
+        let groups = OnlineArtistGrouping.groups(from: sections, excluding: ["local act"])
+
+        XCTAssertTrue(groups.isEmpty)
+    }
+}

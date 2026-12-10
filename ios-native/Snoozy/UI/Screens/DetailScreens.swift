@@ -219,6 +219,8 @@ public struct ArtistDetailScreen: View {
     public let onSelectTrackForMenu: (Track) -> Void
     @State private var showEditSheet: Bool = false
     @State private var currentArtistName: String
+    @State private var onlineTracks: [Track] = []
+    @State private var isLoadingOnlineTracks: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.snoozyLayout) private var layout
 
@@ -239,12 +241,42 @@ public struct ArtistDetailScreen: View {
         _currentArtistName = State(initialValue: artistName)
     }
 
-    private var tracks: [Track] {
+    private var localTracks: [Track] {
         LibraryRepository.sortTracks(repository.tracksForArtist(currentArtistName), by: repository.songSort)
+    }
+
+    /// Online songs only fill the profile when the artist has no local
+    /// tracks, so library artists keep their exact local listing.
+    private var tracks: [Track] {
+        localTracks.isEmpty ? onlineTracks : localTracks
     }
 
     private var albums: [Album] {
         LibraryRepository.sortAlbums(repository.albumsForArtist(currentArtistName), by: repository.albumSort)
+    }
+
+    private func loadOnlineTracksIfNeeded() async {
+        guard localTracks.isEmpty, onlineTracks.isEmpty, !isLoadingOnlineTracks else { return }
+        let prefs = repository.preferences
+        guard prefs.youtubeEnabled || prefs.audiusEnabled else { return }
+
+        isLoadingOnlineTracks = true
+        defer { isLoadingOnlineTracks = false }
+
+        var results: [OnlineTrack] = []
+        if prefs.youtubeEnabled {
+            results += (try? await YouTubeMusicProvider.search(query: currentArtistName, limit: 25)) ?? []
+        }
+        if prefs.audiusEnabled {
+            results += (try? await AudiusProvider.search(query: currentArtistName, limit: 25)) ?? []
+        }
+
+        let filter = prefs.explicitContentFilter
+        let allowed = results.filter { filter.allows(explicit: $0.isExplicit) }
+        let matching = allowed.filter {
+            $0.artist.localizedCaseInsensitiveContains(currentArtistName)
+        }
+        onlineTracks = (matching.isEmpty ? allowed : matching).map(\.asTrack)
     }
 
     public var body: some View {
@@ -285,6 +317,7 @@ public struct ArtistDetailScreen: View {
                     SnoozyArtworkView(
                         artworkPath: repository.artistOverrideArtwork(for: currentArtistName)
                             ?? tracks.compactMap(\.artworkPath).first,
+                        remoteArtworkURL: tracks.first?.remoteArtworkURL,
                         size: 76,
                         cornerRadius: 38,
                         theme: theme
@@ -359,6 +392,17 @@ public struct ArtistDetailScreen: View {
                     .font(SnoozyTypography.title(layout.sectionTitleSize))
                     .foregroundStyle(theme.ink)
 
+                if isLoadingOnlineTracks && tracks.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(theme.accent)
+                        Text("Loading songs…")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(.vertical, 6)
+                }
+
                 SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
@@ -394,6 +438,7 @@ public struct ArtistDetailScreen: View {
             )
         )
         .toolbar(.hidden, for: .navigationBar)
+        .task { await loadOnlineTracksIfNeeded() }
         .sheet(isPresented: $showEditSheet) {
             ArtistEditSheetView(
                 artistName: currentArtistName,
