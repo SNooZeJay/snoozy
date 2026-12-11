@@ -9,7 +9,7 @@ Install: `https://github.com/SNooZeJay/snoozy/releases/download/v3.4.1/Snoozy-iO
 - [ ] Tap a result. Audio is audible within a few seconds. No "no playable stream" banner.
 - [ ] Scrub mid-track: position lands where tapped, audio continues.
 - [ ] Pause, wait 20 seconds, resume: resumes at the same position.
-- [ ] Let a streamed track cross the point where its background download finishes: no restart, no doubled audio, no audible gap or jump; EQ/speed/automix settings unchanged.
+- [ ] Play a streamed (not downloaded) track for a minute: Library > Downloads stays unchanged, because playback alone never downloads. Speed/EQ settings stay as set; EQ and automix crossfade apply fully once the track is downloaded.
 - [ ] Skip to next queued track and back: both start audibly.
 - [ ] Start a second stream while the first is playing: first stops cleanly, second is audible, no overlap.
 - [ ] Player overflow menu > Start Radio on a YouTube track: banner "Radio queued after this song", and the following tracks are similar songs that play audibly. Explicit-filter setting is respected if enabled in Settings.

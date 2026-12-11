@@ -135,7 +135,8 @@ public final class StreamingService: ObservableObject {
     // MARK: - Cache
 
     /// Downloads a remote track to the stream cache for offline playback.
-    /// Streaming playback already caches on play; this is the explicit path.
+    /// This explicit path is the only way tracks enter the cache; streaming
+    /// playback never downloads.
     public func downloadForOffline(_ track: Track) async {
         guard track.isRemote else { return }
         if cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) != nil {

@@ -33,7 +33,6 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// metadata only; the payload URL is fetched the moment playback starts.
     private let streamResolver: (@Sendable (Track) async throws -> URL)?
     private var remoteLoadID = UUID()
-    private var prefetchingKeys: Set<String> = []
     private var streamingPlayer: AVPlayer?
     private var streamingEndObserver: NSObjectProtocol?
     private var streamingFailureObserver: NSObjectProtocol?
@@ -555,13 +554,12 @@ public final class PlaybackController: NSObject, ObservableObject {
         startPlayer(with: url, track: track, seekTo: seconds, autoPlay: autoPlay)
     }
 
-    /// Remote playback streams through AVPlayer first so sound starts as
-    /// soon as the URL resolves, while the download completes in the
-    /// background. Once cached, playback swaps to the local file at the
-    /// same position so EQ, automix, and meters take over. A newer
+    /// Remote playback streams through AVPlayer only. Downloading is
+    /// optional and user-initiated (Download for Offline, download toggles);
+    /// playing a track never writes to the cache. A track with an existing
+    /// explicit download plays from the local file instead. A newer
     /// selection invalidates the pending load. YouTube Music resolves its
-    /// stream URL here, lazily, because the URL expires; the download
-    /// itself is keyed by `onlineCacheKey`.
+    /// stream URL here, lazily, because the URL expires.
     private func prepareRemoteTrack(_ track: Track, seekTo seconds: Double, autoPlay: Bool) {
         guard let streamCache else {
             playbackError = "Streaming is not configured in this build."
@@ -592,38 +590,11 @@ public final class PlaybackController: NSObject, ObservableObject {
             guard let self else { return }
             do {
                 let remoteURL = try await self.resolveStreamURL(for: track)
-                let startedStreaming = await MainActor.run { () -> Bool in
+                await MainActor.run {
                     guard self.remoteLoadID == loadID,
                           self.activeTrack?.id == track.id
-                    else { return false }
+                    else { return }
                     self.startStreamingPlayback(url: remoteURL, track: track, seekTo: seconds, autoPlay: autoPlay)
-                    return true
-                }
-                guard startedStreaming else { return }
-
-                do {
-                    let fileURL = try await self.downloadResolvedTrack(track, firstURL: remoteURL, streamCache: streamCache)
-                    self.repository.recordDownloadedTrack(track)
-                    await MainActor.run {
-                        guard self.remoteLoadID == loadID,
-                              self.activeTrack?.id == track.id,
-                              let player = self.streamingPlayer
-                        else { return }
-                        let position = max(0.0, CMTimeGetSeconds(player.currentTime()))
-                        guard position.isFinite else { return }
-                        if self.durationSeconds > 1, position >= self.durationSeconds - 1 { return }
-                        let shouldPlay = self.isPlaying
-                        self.stopStreamingPlayer()
-                        self.startPlayer(with: fileURL, track: track, seekTo: position, autoPlay: shouldPlay)
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard self.remoteLoadID == loadID,
-                              self.streamingPlayer != nil
-                        else { return }
-                        let msg = "Download failed in the background; streaming continues: \(error.localizedDescription)"
-                        self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
-                    }
                 }
             } catch {
                 await MainActor.run {
@@ -713,33 +684,6 @@ public final class PlaybackController: NSObject, ObservableObject {
         streamingPlayer = nil
     }
 
-    /// Downloads a previously resolved URL, re-resolving once on failure so
-    /// an expired first URL does not strand the background download while
-    /// streaming playback continues.
-    private func downloadResolvedTrack(_ track: Track, firstURL: URL, streamCache: StreamCache) async throws -> URL {
-        var url = firstURL
-        var lastError: Error?
-        for attempt in 0..<2 {
-            do {
-                return try await streamCache.localFile(
-                    for: url,
-                    identifier: track.onlineCacheKey
-                )
-            } catch {
-                lastError = error
-                if attempt == 0 {
-                    do {
-                        url = try await resolveStreamURL(for: track)
-                    } catch {
-                        lastError = error
-                        break
-                    }
-                }
-            }
-        }
-        throw lastError ?? StreamingError.cacheMiss
-    }
-
     /// Runs provider extraction off the main actor behind a timeout, so a
     /// stuck extraction cannot freeze the UI or buffer forever.
     private func resolveStreamURL(for track: Track) async throws -> URL {
@@ -751,50 +695,6 @@ public final class PlaybackController: NSObject, ObservableObject {
         }
         return try await StreamResolutionTimeout.run(after: .seconds(45)) {
             try await Task.detached { try await resolver(track) }.value
-        }
-    }
-
-    /// Resolves and downloads one remote track, retrying once with a fresh
-    /// URL. Provider URLs expire and CDN answers are transient often enough
-    /// that one retry belongs here instead of failing the tap.
-    private func downloadRemoteTrack(_ track: Track, streamCache: StreamCache) async throws -> URL {
-        var lastError: Error?
-        for _ in 0..<2 {
-            do {
-                let remoteURL = try await resolveStreamURL(for: track)
-                return try await streamCache.localFile(
-                    for: remoteURL,
-                    identifier: track.onlineCacheKey
-                )
-            } catch {
-                lastError = error
-                if let streamingError = error as? StreamingError,
-                   streamingError == .streamResolutionTimedOut {
-                    break
-                }
-            }
-        }
-        throw lastError ?? StreamingError.cacheMiss
-    }
-
-    /// Downloads a queue track in the background so reaching it later does
-    /// not pay the full resolve and download latency again.
-    private func prefetchRemoteTrack(_ track: Track) {
-        guard let streamCache,
-              track.isRemote,
-              resolvedLocalURL(for: track) == nil
-        else { return }
-
-        let key = track.onlineCacheKey ?? track.streamURLString ?? track.id
-        guard !prefetchingKeys.contains(key) else { return }
-        prefetchingKeys.insert(key)
-
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.prefetchingKeys.remove(key) }
-            if (try? await self.downloadRemoteTrack(track, streamCache: streamCache)) != nil {
-                self.repository.recordDownloadedTrack(track)
-            }
         }
     }
 
@@ -1042,10 +942,6 @@ public final class PlaybackController: NSObject, ObservableObject {
         automixTimer?.invalidate()
         automixTimer = nil
 
-        if queueTracks.indices.contains(queueIndex + 1) {
-            prefetchRemoteTrack(queueTracks[queueIndex + 1])
-        }
-
         guard isPlaying,
               !isAutomixTransitioning,
               let plan = currentAutomixPlan,
@@ -1063,7 +959,6 @@ public final class PlaybackController: NSObject, ObservableObject {
             guard let url = resolvedLocalURL(for: nextTrack),
                   (try? audioEngine.preloadNext(url: url)) != nil
             else {
-                prefetchRemoteTrack(nextTrack)
                 audioEngine.cancelPreload()
                 preloadedNextTrackId = nil
                 return

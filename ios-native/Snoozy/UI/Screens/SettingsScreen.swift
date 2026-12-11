@@ -416,7 +416,7 @@ public struct SettingsScreen: View {
                 .buttonStyle(.plain)
             }
 
-            Text("YouTube Music streams full tracks inside Snoozy. Each track downloads once, then plays from the stream cache like a local file.")
+            Text("YouTube Music tracks stream online in Snoozy. Downloading is optional: use Download for Offline on a song, artist, or playlist to save it in the stream cache for offline playback.")
                 .font(SnoozyTypography.caption(11))
                 .foregroundStyle(theme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
