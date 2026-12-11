@@ -68,6 +68,10 @@ public enum AutomixLogic {
         crossfadeSeconds: Double,
         gaplessEnabled: Bool
     ) -> AutomixPlan? {
+        // Without a known current duration there is no safe trigger time:
+        // online tracks often start with duration 0 until the player item
+        // loads, and planning then fires the transition immediately.
+        guard currentDuration.isFinite, currentDuration > 0 else { return nil }
         guard let next = nextIndex(
             currentIndex: currentIndex,
             queueCount: queueCount,

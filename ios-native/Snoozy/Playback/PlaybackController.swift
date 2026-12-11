@@ -1014,11 +1014,21 @@ public final class PlaybackController: NSObject, ObservableObject {
             nextDuration = 0.0
         }
 
+        let streamedDuration: Double = streamingPlayer.flatMap { player in
+            player.currentItem.flatMap { item in
+                let seconds = CMTimeGetSeconds(item.duration)
+                return seconds.isFinite && seconds > 0 ? seconds : nil
+            }
+        } ?? 0
+        let currentDuration = audioEngine.duration > 0
+            ? audioEngine.duration
+            : (streamedDuration > 0 ? streamedDuration : (activeTrack?.duration ?? 0))
+
         return AutomixLogic.plan(
             repeatMode: repeatMode,
             queueCount: queueTracks.count,
             currentIndex: queueIndex,
-            currentDuration: audioEngine.duration > 0 ? audioEngine.duration : (activeTrack?.duration ?? 0),
+            currentDuration: currentDuration,
             nextDuration: nextDuration,
             crossfadeSeconds: prefs.automixCrossfadeSeconds,
             gaplessEnabled: prefs.automixGaplessEnabled
@@ -1076,6 +1086,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     private func beginAutomixIfDue() {
         guard isPlaying,
               !isAutomixTransitioning,
+              durationSeconds > 0,
               let plan = currentAutomixPlan
         else { return }
 
