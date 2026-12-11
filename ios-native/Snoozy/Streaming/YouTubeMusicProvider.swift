@@ -450,6 +450,33 @@ public enum YouTubeMusicProvider {
         return results
     }
 
+    /// Finds an artist's album, single, or EP by title through the channel
+    /// discography. Used when navigation arrives with only an album key,
+    /// such as "Go to Album" from an online track's menu.
+    public static func resolveOnlineAlbum(artistName: String, title: String) async -> OnlineAlbum? {
+        guard let page = try? await artistPage(artistName: artistName) else { return nil }
+        return discographyMatch(albums: page.albums, singles: page.singles, title: title)
+    }
+
+    static func discographyMatch(
+        albums: [OnlineAlbum],
+        singles: [OnlineAlbum],
+        title: String
+    ) -> OnlineAlbum? {
+        let wanted = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return nil }
+        let candidates = albums + singles
+        if let exact = candidates.first(where: {
+            $0.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == wanted
+        }) {
+            return exact
+        }
+        return candidates.first {
+            let candidate = $0.title.lowercased()
+            return candidate.contains(wanted) || wanted.contains(candidate)
+        }
+    }
+
     /// Appends full-discography releases to the shelf page without duplicates.
     static func mergedDiscography(
         _ page: YouTubeArtistPage,
@@ -680,14 +707,14 @@ public enum YouTubeMusicProvider {
                           let track = track(from: row),
                           seen.insert(track.id).inserted
                     else { continue }
-                    songs.append(trackWithAlbum(track, albumTitle: album.title, artistName: artistName))
+                    songs.append(trackWithAlbum(track, albumTitle: album.title, artistName: artistName, artworkURLString: album.artworkURLString))
                 }
             }
         }
         return YouTubeAlbumPage(album: album, songs: songs)
     }
 
-    private static func trackWithAlbum(_ track: OnlineTrack, albumTitle: String, artistName: String) -> OnlineTrack {
+    private static func trackWithAlbum(_ track: OnlineTrack, albumTitle: String, artistName: String, artworkURLString: String?) -> OnlineTrack {
         OnlineTrack(
             id: track.id,
             provider: track.provider,
@@ -696,7 +723,7 @@ public enum YouTubeMusicProvider {
             album: albumTitle,
             duration: track.duration,
             streamURLString: track.streamURLString,
-            artworkURLString: track.artworkURLString,
+            artworkURLString: track.artworkURLString ?? artworkURLString,
             externalURLString: track.externalURLString,
             isPreview: track.isPreview,
             isExplicit: track.isExplicit
@@ -727,7 +754,7 @@ public enum YouTubeMusicProvider {
             artistName: artistName,
             year: year,
             kindLabel: kind,
-            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
+            artworkURLString: thumbnailURL(in: (row["thumbnail"] as? [String: Any]) ?? (row["thumbnailRenderer"] as? [String: Any])).map(upscaleArtwork)
         )
     }
 
@@ -755,7 +782,7 @@ public enum YouTubeMusicProvider {
             album: "YouTube Music",
             duration: 0,
             streamURLString: nil,
-            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork),
+            artworkURLString: thumbnailURL(in: (row["thumbnail"] as? [String: Any]) ?? (row["thumbnailRenderer"] as? [String: Any])).map(upscaleArtwork),
             externalURLString: "\(watchBase)\(videoID)",
             isPreview: false,
             isExplicit: false
@@ -779,7 +806,7 @@ public enum YouTubeMusicProvider {
             id: id,
             name: name,
             monthlyListeners: monthly,
-            artworkURLString: thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
+            artworkURLString: thumbnailURL(in: (row["thumbnail"] as? [String: Any]) ?? (row["thumbnailRenderer"] as? [String: Any])).map(upscaleArtwork)
         )
     }
 
@@ -822,11 +849,22 @@ public enum YouTubeMusicProvider {
     }
 
     private static func sectionList(in root: [String: Any]) -> [[String: Any]] {
-        guard let tabs = firstValue(in: root, key: "tabs") as? [[String: Any]],
-              let tab = tabs.first,
-              let content = (tab["tabRenderer"] as? [String: Any])?["content"] as? [String: Any],
-              let sections = (content["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]]
-        else { return [] }
+        var sections: [[String: Any]] = []
+        // Single-column pages (artists, older albums) put shelves in the
+        // first tab's content.
+        if let tabs = firstValue(in: root, key: "tabs") as? [[String: Any]],
+           let tab = tabs.first,
+           let content = (tab["tabRenderer"] as? [String: Any])?["content"] as? [String: Any],
+           let list = (content["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            sections.append(contentsOf: list)
+        }
+        // Two-column album pages put the track shelf under
+        // secondaryContents; the tab content holds only a teaser section.
+        // Parsers dedupe by ID, so merging both sources is safe.
+        if let secondary = firstValue(in: root, key: "secondaryContents") as? [String: Any],
+           let list = (secondary["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            sections.append(contentsOf: list)
+        }
         return sections
     }
 
@@ -885,12 +923,41 @@ public enum YouTubeMusicProvider {
         return dict["simpleText"] as? String ?? ""
     }
 
+    /// Thumbnail URLs arrive under several wrappers (`thumbnail` with a
+    /// musicThumbnailRenderer, two-row `thumbnailRenderer`, or a bare
+    /// thumbnails array). Collect every thumbnails entry under the given
+    /// object and return the widest one.
     private static func thumbnailURL(in thumbnailObject: [String: Any]?) -> String? {
-        guard let thumbnails = ((thumbnailObject?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]],
-              let url = thumbnails.last.flatMap({ $0["url"] as? String }),
-              !url.isEmpty
-        else { return nil }
-        return url
+        guard let thumbnailObject else { return nil }
+        var found: [(url: String, width: Int)] = []
+        collectThumbnails(in: thumbnailObject, into: &found)
+        guard !found.isEmpty else { return nil }
+        if let widest = found.max(by: { $0.width < $1.width }), widest.width > 0 {
+            return widest.url
+        }
+        return found.last?.url
+    }
+
+    private static func collectThumbnails(
+        in object: Any?,
+        into output: inout [(url: String, width: Int)]
+    ) {
+        if let dict = object as? [String: Any] {
+            if let thumbnails = dict["thumbnails"] as? [[String: Any]] {
+                for entry in thumbnails {
+                    if let url = entry["url"] as? String, !url.isEmpty {
+                        output.append((url, entry["width"] as? Int ?? 0))
+                    }
+                }
+            }
+            for value in dict.values {
+                collectThumbnails(in: value, into: &output)
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                collectThumbnails(in: value, into: &output)
+            }
+        }
     }
 
     private static func browseEndpointID(in object: Any?) -> String? {
@@ -1097,8 +1164,7 @@ public enum YouTubeMusicProvider {
             let artist = parts.first ?? "YouTube Music"
             let album = parts.dropFirst().first ?? "YouTube Music"
             let duration = parseClockDuration(runsText(row["lengthText"])) ?? 0
-            let thumbnails = (row["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-            let artwork = (thumbnails?.last?["url"] as? String).map(upscaleArtwork)
+            let artwork = thumbnailURL(in: row["thumbnail"] as? [String: Any]).map(upscaleArtwork)
 
             tracks.append(
                 OnlineTrack(

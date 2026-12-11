@@ -618,6 +618,86 @@ final class YouTubeArtistPageTests: XCTestCase {
         XCTAssertEqual(merged.singles.map(\.id), ["MPREb_s1", "MPREb_s2"])
     }
 
+    func testTwoColumnAlbumPageParsesTracksFromSecondaryContents() {
+        let fixture = """
+        {"header":{"musicDetailHeaderRenderer":{"title":{"runs":[{"text":"Album Two"}]},"subtitle":{"runs":[{"text":"Album • daine • 2026"}]},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/cover=w226-h226","width":226}]}}}}},
+        "contents":{"twoColumnBrowseResultsRenderer":{
+          "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"About this album"}]}}}]}}}}],
+          "secondaryContents":{"sectionListRenderer":{"contents":[
+            {"musicShelfRenderer":{"contents":[
+              {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"vidA"},"flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song A"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"daine"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"33K plays"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"3:33"}]}}}
+              ]}},
+              {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"vidB"},"flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song B"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":""}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"71K plays"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"3:53"}]}}}
+              ]}}
+            ]}}
+          ]}}}}}
+        """
+        let page = YouTubeMusicProvider.albumPage(
+            from: Data(fixture.utf8),
+            browseID: "MPREb_test",
+            artistName: "daine",
+            fallbackTitle: "Album Two",
+            fallbackArtworkURLString: nil
+        )
+
+        XCTAssertEqual(page.album.title, "Album Two")
+        XCTAssertEqual(page.album.kindLabel, "Album")
+        XCTAssertEqual(page.album.year, "2026")
+        XCTAssertEqual(page.songs.map(\.id), ["vidA", "vidB"])
+        XCTAssertEqual(page.songs.first?.duration ?? 0, 213, accuracy: 0.001)
+        XCTAssertEqual(page.songs.first?.album, "Album Two")
+        // Album rows carry no thumbnail of their own; the header cover fills in.
+        XCTAssertEqual(page.songs.first?.artworkURLString, "https://example.com/cover=w544-h544")
+    }
+
+    func testDiscographyGridReadsThumbnailRendererShape() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"gridRenderer":{"items":[
+            {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Album One"}]},"subtitle":{"runs":[{"text":"Album • 2026"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_t1"}},"thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/g=w226-h226-l90-rj","width":226},{"url":"https://example.com/g=w544-h544-l90-rj","width":544}]}}}}}
+          ]}}
+        ]}}}}]}}}
+        """
+        let albums = YouTubeMusicProvider.discographyAlbums(
+            from: Data(fixture.utf8),
+            artistName: "daine",
+            sectionTitle: "Albums"
+        )
+
+        XCTAssertEqual(albums.map(\.id), ["MPREb_t1"])
+        XCTAssertEqual(albums.first?.artworkURLString, "https://example.com/g=w544-h544-l90-rj")
+    }
+
+    func testDiscographyMatchByTitle() {
+        let albums = [
+            OnlineAlbum(id: "MPREb_a1", title: "In Endless Awe & Agony", artistName: "daine", year: "2026")
+        ]
+        let singles = [
+            OnlineAlbum(id: "MPREb_s1", title: "Wishing Well (Porches Version)", artistName: "daine", year: "2026", kindLabel: "Single")
+        ]
+
+        // Album keys arrive lowercased from Track.albumKey.
+        XCTAssertEqual(
+            YouTubeMusicProvider.discographyMatch(albums: albums, singles: singles, title: "in endless awe & agony")?.id,
+            "MPREb_a1"
+        )
+        XCTAssertEqual(
+            YouTubeMusicProvider.discographyMatch(albums: albums, singles: singles, title: "Wishing Well (Porches Version)")?.id,
+            "MPREb_s1"
+        )
+        XCTAssertNil(
+            YouTubeMusicProvider.discographyMatch(albums: albums, singles: singles, title: "nonexistent release")
+        )
+    }
+
     func testAlbumPageParsesHeaderAndTracklist() {
         let page = YouTubeMusicProvider.albumPage(
             from: Data(albumBrowseFixture.utf8),

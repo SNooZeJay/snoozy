@@ -9,6 +9,9 @@ public struct AlbumDetailScreen: View {
     public let onSelectTrackForMenu: (Track) -> Void
     @State private var showEditSheet: Bool = false
     @State private var currentAlbumKey: String
+    @State private var onlineAlbum: OnlineAlbum?
+    @State private var isResolvingOnlineAlbum: Bool = false
+    @State private var onlineResolutionAttempted: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.snoozyLayout) private var layout
 
@@ -40,6 +43,46 @@ public struct AlbumDetailScreen: View {
     }
 
     public var body: some View {
+        Group {
+            if album == nil, let onlineAlbum {
+                OnlineAlbumDetailScreen(
+                    album: onlineAlbum,
+                    repository: repository,
+                    playback: playback,
+                    theme: theme,
+                    onSelectTrackForMenu: onSelectTrackForMenu
+                )
+            } else {
+                localAlbumContent
+            }
+        }
+        .task(id: currentAlbumKey) { await resolveOnlineAlbumIfNeeded() }
+    }
+
+    /// Resolves an online album when navigation arrives with an album key
+    /// that has no local library entry (online tracks, recent-played
+    /// remote albums). The key has the form "title::artist".
+    private func resolveOnlineAlbumIfNeeded() async {
+        guard album == nil, onlineAlbum == nil, !onlineResolutionAttempted,
+              !isResolvingOnlineAlbum,
+              repository.preferences.youtubeEnabled
+        else { return }
+        let parts = currentAlbumKey.components(separatedBy: "::")
+        guard parts.count >= 2 else { return }
+        let title = parts[0]
+        let artist = parts.dropFirst().joined(separator: "::")
+        guard !title.isEmpty, !artist.isEmpty else { return }
+
+        isResolvingOnlineAlbum = true
+        defer { isResolvingOnlineAlbum = false }
+        onlineResolutionAttempted = true
+        onlineAlbum = await YouTubeMusicProvider.resolveOnlineAlbum(
+            artistName: artist,
+            title: title
+        )
+    }
+
+    private var localAlbumContent: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 18) {
                 HStack(spacing: 10) {
@@ -80,6 +123,7 @@ public struct AlbumDetailScreen: View {
                     // Apple Music Centered Large Album Artwork
                     SnoozyArtworkView(
                         artworkPath: album.artworkPath,
+                        remoteArtworkURL: album.remoteArtworkURL,
                         size: layout.detailHeroArtworkSize,
                         cornerRadius: 18,
                         theme: theme
@@ -177,6 +221,15 @@ public struct AlbumDetailScreen: View {
                     .foregroundStyle(theme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
+                } else if isResolvingOnlineAlbum {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(theme.accent)
+                        Text("Loading album…")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    .padding(.top, 48)
                 } else {
                     Text("Album not found")
                         .font(SnoozyTypography.headline(17))
@@ -626,6 +679,8 @@ public struct OnlineAlbumDetailScreen: View {
     @State private var resolvedAlbum: OnlineAlbum?
     @State private var songs: [Track] = []
     @State private var isLoadingSongs: Bool = false
+    @State private var didLoadSongs: Bool = false
+    @State private var loadFailed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.snoozyLayout) private var layout
 
@@ -731,6 +786,18 @@ public struct OnlineAlbumDetailScreen: View {
                             .foregroundStyle(theme.inkMuted)
                     }
                     .padding(.vertical, 6)
+                } else if songs.isEmpty && loadFailed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Couldn't load songs for this album.")
+                            .font(SnoozyTypography.footnote(13))
+                            .foregroundStyle(theme.inkMuted)
+                        Button("Retry") {
+                            Task { await loadAlbumIfNeeded(force: true) }
+                        }
+                        .font(SnoozyTypography.body(14, bold: true))
+                        .foregroundStyle(theme.accent)
+                    }
+                    .padding(.vertical, 6)
                 } else if songs.isEmpty {
                     Text("No songs found for this album yet.")
                         .font(SnoozyTypography.footnote(13))
@@ -775,21 +842,31 @@ public struct OnlineAlbumDetailScreen: View {
             )
         )
         .toolbar(.hidden, for: .navigationBar)
-        .task { await loadAlbumIfNeeded() }
+        .task(id: album.id) { await loadAlbumIfNeeded() }
     }
 
-    private func loadAlbumIfNeeded() async {
-        guard songs.isEmpty, !isLoadingSongs else { return }
+    private func loadAlbumIfNeeded(force: Bool = false) async {
+        guard !isLoadingSongs, force || !didLoadSongs else { return }
         isLoadingSongs = true
         defer { isLoadingSongs = false }
 
-        guard let page = try? await YouTubeMusicProvider.albumPage(
-            browseID: album.id,
-            artistName: album.artistName,
-            fallbackTitle: album.title,
-            fallbackArtworkURLString: album.artworkURLString
-        ) else { return }
+        var page: YouTubeAlbumPage?
+        for _ in 0..<2 {
+            page = try? await YouTubeMusicProvider.albumPage(
+                browseID: album.id,
+                artistName: album.artistName,
+                fallbackTitle: album.title,
+                fallbackArtworkURLString: album.artworkURLString
+            )
+            if page != nil { break }
+        }
+        guard let page else {
+            loadFailed = true
+            return
+        }
 
+        didLoadSongs = true
+        loadFailed = false
         resolvedAlbum = page.album
         let filter = repository.preferences.explicitContentFilter
         songs = page.songs
