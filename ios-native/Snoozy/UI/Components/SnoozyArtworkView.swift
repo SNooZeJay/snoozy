@@ -334,11 +334,6 @@ public struct SnoozyArtworkView: View {
                             .scaledToFill()
                     case .empty:
                         placeholder
-                            .overlay(
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(theme.accentInk)
-                            )
                     case .failure:
                         placeholder
                     @unknown default:
@@ -368,12 +363,8 @@ public struct SnoozyArtworkView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        if placeholderSymbol == "music.note", let brandImage = SnoozyBrandAssetLoader.loadBrandLogoImage() {
-            Image(uiImage: brandImage)
-                .resizable()
-                .interpolation(.high)
-                .antialiased(true)
-                .scaledToFill()
+        if placeholderSymbol == "music.note" {
+            SnoozySkeletonArtwork(size: size ?? 48, cornerRadius: cornerRadius, theme: theme)
         } else {
             ZStack {
                 LinearGradient(
@@ -399,6 +390,107 @@ public struct SnoozyArtworkView: View {
                     )
             }
         }
+    }
+}
+
+/// Pulsing shimmer placeholder shown while artwork loads (or when a track
+/// has none yet). Honors Reduce Motion by rendering a static surface.
+public struct SnoozySkeletonArtwork: View {
+    public let size: CGFloat
+    public let cornerRadius: CGFloat
+    public let theme: SnoozyThemeColors
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAnimating: Bool = false
+
+    public init(size: CGFloat, cornerRadius: CGFloat = 14, theme: SnoozyThemeColors) {
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.theme = theme
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
+            .fill(theme.surface)
+            .overlay(
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            Color.white.opacity(theme.isDark ? 0.10 : 0.35),
+                            Color.clear
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: max(1, width * 0.6))
+                    .offset(x: isAnimating && !reduceMotion ? width * 0.9 : -width * 0.6)
+                }
+            )
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.white.opacity(theme.isDark ? 0.08 : 0.22),
+                    lineWidth: 0.8
+                )
+            )
+            .accessibilityHidden(true)
+            .onAppear {
+                guard !isAnimating else { return }
+                withAnimation(.linear(duration: 1.15).repeatForever(autoreverses: false)) {
+                    isAnimating = true
+                }
+            }
+    }
+}
+
+/// Skeleton track rows used while a song list loads.
+public struct SnoozySkeletonRowsView: View {
+    public let theme: SnoozyThemeColors
+    public let count: Int
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAnimating: Bool = false
+
+    public init(theme: SnoozyThemeColors, count: Int = 3) {
+        self.theme = theme
+        self.count = count
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(spacing: 12) {
+                    SnoozySkeletonArtwork(size: 48, cornerRadius: 10, theme: theme)
+                    VStack(alignment: .leading, spacing: 8) {
+                        bar(widthFraction: index == 1 ? 0.62 : 0.78)
+                        bar(widthFraction: index == 1 ? 0.42 : 0.52)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .accessibilityHidden(true)
+            }
+        }
+        .onAppear {
+            guard !isAnimating else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                isAnimating = true
+            }
+        }
+    }
+
+    private func bar(widthFraction: CGFloat) -> some View {
+        GeometryReader { proxy in
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(theme.surface)
+                .frame(width: proxy.size.width * widthFraction, height: 12)
+        }
+        .frame(height: 12)
+        .opacity(reduceMotion ? 0.85 : (isAnimating ? 0.55 : 0.85))
     }
 }
 

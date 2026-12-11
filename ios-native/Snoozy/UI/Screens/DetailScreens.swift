@@ -710,14 +710,7 @@ public struct ArtistDetailScreen: View {
                     .foregroundStyle(theme.ink)
 
                 if isLoadingOnlineTracks && tracks.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(theme.accent)
-                        Text("Loading songs…")
-                            .font(SnoozyTypography.footnote(13))
-                            .foregroundStyle(theme.inkMuted)
-                    }
-                    .padding(.vertical, 6)
+                    SnoozySkeletonRowsView(theme: theme)
                 }
 
                 SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
@@ -877,14 +870,7 @@ public struct OnlineAlbumDetailScreen: View {
                     .foregroundStyle(theme.ink)
 
                 if isLoadingSongs && songs.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(theme.accent)
-                        Text("Loading songs…")
-                            .font(SnoozyTypography.footnote(13))
-                            .foregroundStyle(theme.inkMuted)
-                    }
-                    .padding(.vertical, 6)
+                    SnoozySkeletonRowsView(theme: theme)
                 } else if songs.isEmpty && loadFailed {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Couldn't load songs for this album.")
@@ -1132,14 +1118,7 @@ public struct OnlinePlaylistDetailScreen: View {
                     .foregroundStyle(theme.ink)
 
                 if isLoadingSongs && songs.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(theme.accent)
-                        Text("Loading songs…")
-                            .font(SnoozyTypography.footnote(13))
-                            .foregroundStyle(theme.inkMuted)
-                    }
-                    .padding(.vertical, 6)
+                    SnoozySkeletonRowsView(theme: theme)
                 } else if songs.isEmpty && loadFailed {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Couldn't load songs for this playlist.")
