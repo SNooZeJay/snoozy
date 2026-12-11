@@ -600,7 +600,8 @@ final class YouTubeArtistPageTests: XCTestCase {
             albums: [OnlineAlbum(id: "MPREb_a1", title: "A1", artistName: "Daft Punk")],
             singles: [OnlineAlbum(id: "MPREb_s1", title: "S1", artistName: "Daft Punk", kindLabel: "Single")],
             videos: [],
-            relatedArtists: []
+            relatedArtists: [],
+            playlists: []
         )
         let merged = YouTubeMusicProvider.mergedDiscography(
             page,
