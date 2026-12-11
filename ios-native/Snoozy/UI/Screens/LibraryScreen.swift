@@ -3,6 +3,7 @@ import SwiftUI
 public struct LibraryScreen: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     @Binding public var selectedTab: LibraryTab
     public let theme: SnoozyThemeColors
     public let onOpenAlbum: (String) -> Void
@@ -42,6 +43,7 @@ public struct LibraryScreen: View {
     public init(
         repository: LibraryRepository,
         playback: PlaybackController,
+        streaming: StreamingService,
         selectedTab: Binding<LibraryTab>,
         theme: SnoozyThemeColors,
         onOpenAlbum: @escaping (String) -> Void,
@@ -54,6 +56,7 @@ public struct LibraryScreen: View {
     ) {
         self.repository = repository
         self.playback = playback
+        self.streaming = streaming
         self._selectedTab = selectedTab
         self.theme = theme
         self.onOpenAlbum = onOpenAlbum
@@ -75,6 +78,13 @@ public struct LibraryScreen: View {
 
     private var searchResults: LibrarySearchResults {
         repository.searchLibrary(query: trimmedSearchQuery)
+    }
+
+    /// Downloaded tracks whose cache file still exists.
+    private var availableDownloads: [Track] {
+        repository.downloadedRemoteTracks.filter {
+            streaming.cache.cachedFileURL(for: nil, identifier: $0.onlineCacheKey) != nil
+        }
     }
 
     public var body: some View {
@@ -110,6 +120,8 @@ public struct LibraryScreen: View {
                         genresList(genres: repository.genreNames)
                     case .favorites:
                         favoritesList(favs: repository.favoriteTracks)
+                    case .downloads:
+                        downloadsList(tracks: availableDownloads)
                     }
                 }
             }
@@ -447,6 +459,18 @@ public struct LibraryScreen: View {
                 } else {
                     favoritesList(favs: matchedFavs)
                 }
+            case .downloads:
+                let query = trimmedSearchQuery.lowercased()
+                let matchedDownloads = availableDownloads.filter {
+                    $0.title.lowercased().contains(query)
+                        || $0.artist.lowercased().contains(query)
+                        || $0.album.lowercased().contains(query)
+                }
+                if matchedDownloads.isEmpty {
+                    unifiedSearchSections(results: results)
+                } else {
+                    downloadsList(tracks: matchedDownloads)
+                }
             case .overview:
                 unifiedSearchSections(results: results)
             }
@@ -509,7 +533,9 @@ public struct LibraryScreen: View {
                                     .font(.system(size: 11, weight: .semibold))
                                 Text(tab == .songs ? "All Songs" : tab.rawValue)
                                     .font(SnoozyTypography.caption(12, bold: true))
+                                    .lineLimit(1)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(isSelected ? theme.accentInk : theme.ink)
                             .padding(.horizontal, 12)
                             .frame(height: 34)
@@ -594,6 +620,7 @@ public struct LibraryScreen: View {
         case .folders: return "\(repository.folderNames.count)"
         case .genres: return "\(repository.genreNames.count)"
         case .favorites: return "\(repository.favoriteTracks.count)"
+        case .downloads: return "\(availableDownloads.count)"
         }
     }
 
@@ -692,6 +719,29 @@ public struct LibraryScreen: View {
                     )
                 }
 
+            case .downloads:
+                if !availableDownloads.isEmpty {
+                    SnoozyCollectionActionsRow(
+                        playLabel: "Play downloads",
+                        shuffleLabel: "Shuffle downloads",
+                        isEnabled: true,
+                        theme: theme,
+                        preferences: repository.preferences,
+                        onPlay: {
+                            let downloads = availableDownloads
+                            if let first = downloads.first {
+                                playback.playTrack(first, queue: downloads, shuffleOverride: false)
+                            }
+                        },
+                        onShuffle: {
+                            let shuffled = availableDownloads.shuffled()
+                            if let first = shuffled.first {
+                                playback.playTrack(first, queue: shuffled, shuffleOverride: true)
+                            }
+                        }
+                    )
+                }
+
             default:
                 EmptyView()
             }
@@ -716,6 +766,8 @@ public struct LibraryScreen: View {
             return "\(SnoozyFormat.countLabel(repository.genreNames.count, "genre", "genres")) · Local Library"
         case .favorites:
             return "\(SnoozyFormat.countLabel(repository.favoriteTracks.count, "favorite", "favorites")) · Sorted by \(repository.songSort.label)"
+        case .downloads:
+            return "\(SnoozyFormat.countLabel(availableDownloads.count, "download", "downloads")) · Offline"
         }
     }
 
@@ -1324,6 +1376,47 @@ public struct LibraryScreen: View {
                                 onAddToQueue: { playback.addToQueue(track) },
                                 onToggleFavorite: { repository.toggleFavorite(track) }
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func downloadsList(tracks: [Track]) -> some View {
+        Group {
+            if tracks.isEmpty {
+                emptySectionCard(
+                    icon: "arrow.down.circle.fill",
+                    title: "No Downloads Yet",
+                    message: "Songs you download for offline playback will appear here. Use Download for Offline from a song's menu or the Now Playing menu."
+                )
+            } else {
+                SnoozyGroupedCard(theme: theme, preferences: repository.preferences) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            SnoozyTrackRowView(
+                                track: track,
+                                subtitle: "\(track.artist) · \(track.album)",
+                                isActive: playback.activeTrack?.id == track.id,
+                                isFavorite: repository.isFavorite(track.id),
+                                showTopSeparator: index > 0,
+                                isGrouped: true,
+                                theme: theme,
+                                preferences: repository.preferences,
+                                onTap: { playback.playTrack(track, queue: tracks) },
+                                onMenu: { onSelectTrackForMenu(track) },
+                                onPlayNext: { playback.playNext(track) },
+                                onAddToQueue: { playback.addToQueue(track) },
+                                onToggleFavorite: { repository.toggleFavorite(track) }
+                            )
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    streaming.removeDownload(track)
+                                } label: {
+                                    Label("Remove Download", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }

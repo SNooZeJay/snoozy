@@ -134,6 +134,12 @@ public final class StreamCache: @unchecked Sendable {
         return try await task.value
     }
 
+    /// Deletes the cached file for a provider identifier, if present.
+    public func removeDownload(identifier: String) {
+        guard let url = cachedFileURL(cacheKey: Self.cacheKey(forIdentifier: identifier)) else { return }
+        try? fileManager.removeItem(at: url)
+    }
+
     public func totalSizeBytes() -> Int64 {
         guard let entries = try? fileManager.contentsOfDirectory(
             at: directory,

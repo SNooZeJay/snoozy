@@ -603,6 +603,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
                 do {
                     let fileURL = try await self.downloadResolvedTrack(track, firstURL: remoteURL, streamCache: streamCache)
+                    self.repository.recordDownloadedTrack(track)
                     await MainActor.run {
                         guard self.remoteLoadID == loadID,
                               self.activeTrack?.id == track.id,
@@ -791,7 +792,9 @@ public final class PlaybackController: NSObject, ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             defer { self.prefetchingKeys.remove(key) }
-            _ = try? await self.downloadRemoteTrack(track, streamCache: streamCache)
+            if (try? await self.downloadRemoteTrack(track, streamCache: streamCache)) != nil {
+                self.repository.recordDownloadedTrack(track)
+            }
         }
     }
 

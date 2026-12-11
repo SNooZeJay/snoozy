@@ -576,6 +576,7 @@ public struct HomeScreen: View {
         case .folders: return "\(repository.folderNames.count)"
         case .genres: return "\(repository.genreNames.count)"
         case .favorites: return "\(repository.favoriteTracks.count)"
+        case .downloads: return "\(repository.downloadedRemoteTracks.count)"
         }
     }
 

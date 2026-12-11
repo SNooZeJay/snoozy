@@ -139,6 +139,7 @@ public final class StreamingService: ObservableObject {
     public func downloadForOffline(_ track: Track) async {
         guard track.isRemote else { return }
         if cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) != nil {
+            repository.recordDownloadedTrack(track)
             repository.bannerMessage = "\"\(track.title)\" is already downloaded."
             return
         }
@@ -150,12 +151,23 @@ public final class StreamingService: ObservableObject {
                 quality: repository.preferences.streamQuality
             )
             _ = try await cache.localFile(for: url, identifier: track.onlineCacheKey)
+            repository.recordDownloadedTrack(track)
             repository.bannerMessage = "Downloaded \"\(track.title)\" for offline playback."
             refreshCacheSize()
         } catch {
             repository.bannerMessage = "Download failed: \(error.localizedDescription)"
             repository.logError(category: "StreamCache", message: error.localizedDescription, trackId: track.id)
         }
+    }
+
+    /// Deletes a downloaded track's cached file and forgets its snapshot.
+    public func removeDownload(_ track: Track) {
+        if let identifier = track.onlineCacheKey {
+            cache.removeDownload(identifier: identifier)
+        }
+        repository.forgetDownloadedTrack(track.id)
+        refreshCacheSize()
+        repository.bannerMessage = "Removed \"\(track.title)\" from downloads."
     }
 
     public func refreshCacheSize() {

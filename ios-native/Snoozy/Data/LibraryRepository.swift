@@ -17,6 +17,7 @@ public final class LibraryRepository: ObservableObject {
     @Published public private(set) var genreNames: [String] = []
     @Published public private(set) var folderNames: [String] = []
     @Published public private(set) var favoriteTracks: [Track] = []
+    @Published public private(set) var downloadedRemoteTracks: [Track] = []
     @Published public private(set) var recentTracks: [Track] = []
     @Published public private(set) var recentlyPlayedAlbums: [Album] = []
     @Published public private(set) var recentlyAddedAlbums: [Album] = []
@@ -111,6 +112,7 @@ public final class LibraryRepository: ObservableObject {
             state.favoriteTrackIds.removeAll { $0 == track.id }
             state.favoriteRemoteTracks.removeAll { $0.id == track.id }
             state.playlistRemoteTracks.removeAll { $0.id == track.id }
+            state.downloadedRemoteTracks.removeAll { $0.id == track.id }
             state.trackOverrides.removeValue(forKey: track.id)
             for idx in state.playlists.indices {
                 state.playlists[idx].trackIds.removeAll { $0 == track.id }
@@ -871,6 +873,28 @@ public final class LibraryRepository: ObservableObject {
         applyPersistedState(updated)
     }
 
+    /// Persists a downloaded remote track snapshot so the Downloads tab can
+    /// list and play it offline after relaunch. The tab verifies the cache
+    /// file still exists before listing.
+    public func recordDownloadedTrack(_ track: Track) {
+        guard track.isRemote else { return }
+        let updated = store.update { state in
+            state.downloadedRemoteTracks.removeAll { $0.id == track.id }
+            state.downloadedRemoteTracks.insert(track, at: 0)
+            if state.downloadedRemoteTracks.count > 200 {
+                state.downloadedRemoteTracks = Array(state.downloadedRemoteTracks.prefix(200))
+            }
+        }
+        applyPersistedState(updated)
+    }
+
+    public func forgetDownloadedTrack(_ trackId: String) {
+        let updated = store.update { state in
+            state.downloadedRemoteTracks.removeAll { $0.id == trackId }
+        }
+        applyPersistedState(updated)
+    }
+
     public func recordPlay(trackId: String, durationListenedMs: Int64) {
         let entry = PlayHistoryEntry(
             id: UUID().uuidString,
@@ -1038,6 +1062,11 @@ public final class LibraryRepository: ObservableObject {
             favSet.contains($0.id) && !localFavoriteIDs.contains($0.id)
         }
         self.favoriteTracks = localFavorites + remoteFavorites
+
+        var seenDownloadIDs = Set<String>()
+        self.downloadedRemoteTracks = state.downloadedRemoteTracks.filter {
+            seenDownloadIDs.insert($0.id).inserted
+        }
 
         let recentSnapshotsById = Dictionary(state.recentRemoteTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let resolvedRecents = Array(state.recents.compactMap { byId[$0] ?? recentSnapshotsById[$0] }.prefix(12))

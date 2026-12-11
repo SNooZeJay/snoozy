@@ -107,6 +107,33 @@ final class SnoozyStoreTests: XCTestCase {
         let json = #"{"playlists":[]}"#
         let decoded = try JSONDecoder().decode(PersistedAppState.self, from: Data(json.utf8))
         XCTAssertTrue(decoded.playlistRemoteTracks.isEmpty)
+        XCTAssertTrue(decoded.downloadedRemoteTracks.isEmpty)
+    }
+
+    func testDownloadedRemoteTrackSnapshotsRoundTrip() throws {
+        let (store, _) = try makeStore()
+        let remote = Track(
+            id: "youTube:video9",
+            title: "Downloaded Song",
+            artist: "Online Artist",
+            album: "Online Album",
+            duration: 180,
+            relativePath: "Streams/youTube",
+            artworkPath: nil,
+            addedAt: 7,
+            onlineProvider: .youTube,
+            artworkURLString: "https://example.com/d.jpg",
+            onlineID: "video9"
+        )
+        let updated = store.update { state in
+            state.downloadedRemoteTracks = [remote]
+        }
+
+        let data = try JSONEncoder().encode(updated)
+        let decoded = try JSONDecoder().decode(PersistedAppState.self, from: data)
+        XCTAssertEqual(decoded.downloadedRemoteTracks.count, 1)
+        XCTAssertEqual(decoded.downloadedRemoteTracks.first?.id, remote.id)
+        XCTAssertEqual(decoded.downloadedRemoteTracks.first?.onlineID, "video9")
     }
 
     func testAlbumRemoteArtworkDecodesAndLegacyAlbumDefaultsToNil() throws {

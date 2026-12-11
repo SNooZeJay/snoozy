@@ -554,6 +554,7 @@ public enum LibraryTab: String, CaseIterable, Identifiable, Sendable {
     case folders = "Folders"
     case genres = "Genres"
     case favorites = "Favorites"
+    case downloads = "Downloads"
 
     public var id: String { rawValue }
 
@@ -567,11 +568,12 @@ public enum LibraryTab: String, CaseIterable, Identifiable, Sendable {
         case .folders: return "folder.fill"
         case .genres: return "guitars.fill"
         case .favorites: return "star.fill"
+        case .downloads: return "arrow.down.circle.fill"
         }
     }
 
     public static var appleMusicCategories: [LibraryTab] {
-        [.playlists, .artists, .albums, .songs, .folders, .genres, .favorites]
+        [.playlists, .artists, .albums, .songs, .folders, .genres, .favorites, .downloads]
     }
 }
 

@@ -333,6 +333,7 @@ public struct RootScaffoldView: View {
             LibraryScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 selectedTab: $selectedLibraryTab,
                 theme: theme,
                 onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },

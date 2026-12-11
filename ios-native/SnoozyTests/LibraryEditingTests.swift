@@ -313,4 +313,38 @@ final class LibraryEditingTests: XCTestCase {
         XCTAssertTrue(preferences.hiddenLibrarySections.isEmpty)
         XCTAssertTrue(preferences.librarySectionOrder.isEmpty)
     }
+
+    @MainActor
+    func testDownloadedTrackRecordAndForget() throws {
+        let remote = Track(
+            id: "youTube:videoDL",
+            title: "Offline Song",
+            artist: "Online Artist",
+            album: "Online Album",
+            duration: 190,
+            relativePath: "Streams/youTube",
+            artworkPath: nil,
+            addedAt: 9,
+            onlineProvider: .youTube,
+            artworkURLString: "https://example.com/dl.jpg",
+            onlineID: "videoDL"
+        )
+        let local = makeTrack(id: "local1", title: "Local Song")
+
+        let repo = try makeRepository(tracks: [local])
+        repo.recordDownloadedTrack(remote)
+        XCTAssertEqual(repo.downloadedRemoteTracks.map(\.id), [remote.id])
+
+        // Local tracks are never recorded as downloads.
+        repo.recordDownloadedTrack(local)
+        XCTAssertEqual(repo.downloadedRemoteTracks.map(\.id), [remote.id])
+
+        // Survives a fresh repository over the same store.
+        let reopened = try makeRepository(tracks: [local])
+        XCTAssertEqual(reopened.downloadedRemoteTracks.first?.title, "Offline Song")
+        XCTAssertEqual(reopened.downloadedRemoteTracks.first?.artworkURLString, "https://example.com/dl.jpg")
+
+        reopened.forgetDownloadedTrack(remote.id)
+        XCTAssertTrue(reopened.downloadedRemoteTracks.isEmpty)
+    }
 }
