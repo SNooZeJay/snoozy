@@ -830,6 +830,7 @@ public struct GenreDetailScreen: View {
                 HStack(spacing: 16) {
                     SnoozyPlaylistCollageView(
                         artworkPaths: tracks.map(\.artworkPath),
+                        remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                         size: 76,
                         cornerRadius: 18,
                         theme: theme

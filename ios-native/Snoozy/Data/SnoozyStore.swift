@@ -10,6 +10,10 @@ public struct PersistedAppState: Codable, Sendable {
     public var favoriteRemoteTracks: [Track]
     /// Snapshots of recent remote tracks, for the same reason as favorites.
     public var recentRemoteTracks: [Track]
+    /// Snapshots of remote tracks placed in playlists. Playlists store IDs,
+    /// and remote tracks have no local entry to resolve artwork or playback
+    /// from after a relaunch or a library rescan.
+    public var playlistRemoteTracks: [Track]
     public var trackOverrides: [String: TrackOverride]
     public var albumOverrides: [String: AlbumOverride]
     public var artistOverrides: [String: ArtistOverride]
@@ -32,6 +36,7 @@ public struct PersistedAppState: Codable, Sendable {
         favoriteTrackIds: [String] = [],
         favoriteRemoteTracks: [Track] = [],
         recentRemoteTracks: [Track] = [],
+        playlistRemoteTracks: [Track] = [],
         trackOverrides: [String: TrackOverride] = [:],
         albumOverrides: [String: AlbumOverride] = [:],
         artistOverrides: [String: ArtistOverride] = [:],
@@ -53,6 +58,7 @@ public struct PersistedAppState: Codable, Sendable {
         self.favoriteTrackIds = favoriteTrackIds
         self.favoriteRemoteTracks = favoriteRemoteTracks
         self.recentRemoteTracks = recentRemoteTracks
+        self.playlistRemoteTracks = playlistRemoteTracks
         self.trackOverrides = trackOverrides
         self.albumOverrides = albumOverrides
         self.artistOverrides = artistOverrides
@@ -76,6 +82,7 @@ public struct PersistedAppState: Codable, Sendable {
         case favoriteTrackIds
         case favoriteRemoteTracks
         case recentRemoteTracks
+        case playlistRemoteTracks
         case trackOverrides
         case albumOverrides
         case artistOverrides
@@ -101,6 +108,7 @@ public struct PersistedAppState: Codable, Sendable {
         self.favoriteTrackIds = try container.decodeIfPresent([String].self, forKey: .favoriteTrackIds) ?? []
         self.favoriteRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .favoriteRemoteTracks) ?? []
         self.recentRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .recentRemoteTracks) ?? []
+        self.playlistRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .playlistRemoteTracks) ?? []
         self.trackOverrides = try container.decodeIfPresent([String: TrackOverride].self, forKey: .trackOverrides) ?? [:]
         self.albumOverrides = try container.decodeIfPresent([String: AlbumOverride].self, forKey: .albumOverrides) ?? [:]
         self.artistOverrides = try container.decodeIfPresent([String: ArtistOverride].self, forKey: .artistOverrides) ?? [:]

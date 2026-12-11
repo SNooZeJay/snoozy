@@ -88,9 +88,12 @@ public final class LibraryRepository: ObservableObject {
             let favoriteValidIds = validIds.union(state.favoriteRemoteTracks.map(\.id))
             state.favoriteTrackIds = state.favoriteTrackIds.filter { favoriteValidIds.contains($0) }
             state.favoriteRemoteTracks = state.favoriteRemoteTracks.filter { state.favoriteTrackIds.contains($0.id) }
+            let playlistValidIds = validIds.union(state.playlistRemoteTracks.map(\.id))
             for idx in state.playlists.indices {
-                state.playlists[idx].trackIds = state.playlists[idx].trackIds.filter { validIds.contains($0) }
+                state.playlists[idx].trackIds = state.playlists[idx].trackIds.filter { playlistValidIds.contains($0) }
             }
+            let referencedPlaylistIDs = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referencedPlaylistIDs.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -107,6 +110,7 @@ public final class LibraryRepository: ObservableObject {
             state.recents.removeAll { $0 == track.id }
             state.favoriteTrackIds.removeAll { $0 == track.id }
             state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+            state.playlistRemoteTracks.removeAll { $0.id == track.id }
             state.trackOverrides.removeValue(forKey: track.id)
             for idx in state.playlists.indices {
                 state.playlists[idx].trackIds.removeAll { $0 == track.id }
@@ -600,10 +604,28 @@ public final class LibraryRepository: ObservableObject {
         applyPersistedState(updated)
     }
 
+    /// Track-aware playlist add. Remote tracks persist as snapshots so the
+    /// playlist survives relaunch and rescans, matching Favorites/Recents.
+    public func addToPlaylist(playlistId: String, track: Track) {
+        let updated = store.update { state in
+            guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+            if !state.playlists[idx].trackIds.contains(track.id) {
+                state.playlists[idx].trackIds.append(track.id)
+            }
+            if track.isRemote {
+                state.playlistRemoteTracks.removeAll { $0.id == track.id }
+                state.playlistRemoteTracks.append(track)
+            }
+        }
+        applyPersistedState(updated)
+    }
+
     public func removeFromPlaylist(playlistId: String, trackId: String) {
         let updated = store.update { state in
             guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
             state.playlists[idx].trackIds.removeAll { $0 == trackId }
+            let referenced = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referenced.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -665,6 +687,8 @@ public final class LibraryRepository: ObservableObject {
         let updated = store.update { state in
             guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
             state.playlists[idx].trackIds.removeAll { trackIds.contains($0) }
+            let referenced = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referenced.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -983,7 +1007,13 @@ public final class LibraryRepository: ObservableObject {
         resolvedTracks = AudioScanner.propagateSharedFolderArtworkAndCompilations(resolvedTracks)
         self.tracks = resolvedTracks
         let byId = Dictionary(uniqueKeysWithValues: resolvedTracks.map { ($0.id, $0) })
-        self.tracksById = byId
+        // Playlist detail resolves through tracksById, so remote playlist
+        // snapshots join the published lookup without entering sortedSongs.
+        var mergedById = byId
+        for snapshot in state.playlistRemoteTracks where mergedById[snapshot.id] == nil {
+            mergedById[snapshot.id] = snapshot
+        }
+        self.tracksById = mergedById
 
         let builtAlbums = Self.buildAlbums(from: resolvedTracks, overrides: state.albumOverrides)
         self.albums = builtAlbums
@@ -1018,9 +1048,25 @@ public final class LibraryRepository: ObservableObject {
         var recentAlb: [Album] = []
         for track in resolvedRecents {
             let key = track.albumKey
-            if !seenAlbumKeys.contains(key), let album = albumsByKey[key] {
-                seenAlbumKeys.insert(key)
+            guard !seenAlbumKeys.contains(key) else { continue }
+            seenAlbumKeys.insert(key)
+            if let album = albumsByKey[key] {
                 recentAlb.append(album)
+            } else if !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Remote recents have no local album entry; synthesize one
+                // from the snapshot so artwork and navigation survive.
+                recentAlb.append(
+                    Album(
+                        id: key,
+                        title: track.album,
+                        artist: track.artist,
+                        artworkPath: track.artworkPath,
+                        artworkURLString: track.artworkURLString,
+                        trackIds: [track.id],
+                        duration: track.duration,
+                        addedAt: track.addedAt
+                    )
+                )
             }
         }
         self.recentlyPlayedAlbums = Array(recentAlb.prefix(10))
@@ -1065,6 +1111,7 @@ public final class LibraryRepository: ObservableObject {
                 ? ov!.artist!
                 : (first.albumArtist?.isEmpty == false ? first.albumArtist! : first.artist)
             let artwork = ov?.artworkPath ?? sortedGroup.compactMap(\.artworkPath).first
+            let artworkURLString = sortedGroup.compactMap(\.artworkURLString).first
             let year = ov?.year?.isEmpty == false ? ov!.year! : sortedGroup.compactMap(\.year).first
             let totalDuration = sortedGroup.reduce(0.0) { $0 + $1.duration }
             let addedAt = sortedGroup.map(\.addedAt).max() ?? 0
@@ -1076,6 +1123,7 @@ public final class LibraryRepository: ObservableObject {
                     year: year,
                     descriptionText: ov?.descriptionText,
                     artworkPath: artwork,
+                    artworkURLString: artworkURLString,
                     trackIds: sortedGroup.map(\.id),
                     duration: totalDuration,
                     addedAt: addedAt

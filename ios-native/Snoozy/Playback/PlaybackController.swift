@@ -52,6 +52,12 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var isAppInForeground: Bool = true
     private var cachedNowPlayingArtworkKey: String? = nil
     private var cachedNowPlayingArtwork: MPMediaItemArtwork? = nil
+    /// Downloaded cover for the active remote track, keyed by its artwork
+    /// URL so a stale image can never attach to a different track.
+    private var nowPlayingRemoteArtwork: (key: String, image: UIImage)? = nil
+    /// Set when a track-end event has been handled for the current load, so
+    /// duplicate completion events cannot advance the queue twice.
+    private var didHandleTrackFinish: Bool = false
     private var activeLyricsOverride: String? = nil
     private var notificationTokens: [NSObjectProtocol] = []
     private var cancellables = Set<AnyCancellable>()
@@ -180,6 +186,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         }
 
         if let player = streamingPlayer {
+            didHandleTrackFinish = false
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
                 player.play()
@@ -206,6 +213,7 @@ public final class PlaybackController: NSObject, ObservableObject {
             return
         }
 
+        didHandleTrackFinish = false
         do {
             try AVAudioSession.sharedInstance().setActive(true)
             try audioEngine.play()
@@ -261,6 +269,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     public func seek(to seconds: Double) {
+        didHandleTrackFinish = false
         let clamped = max(0.0, min(seconds, max(durationSeconds, 0.0)))
         if let streamingPlayer {
             streamingPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
@@ -298,9 +307,10 @@ public final class PlaybackController: NSObject, ObservableObject {
         let target = min(max(0, mutation.insertIndex), updated.count)
         updated.insert(track, at: target)
         queueTracks = updated
-        if let active = activeTrack, let newIdx = updated.firstIndex(where: { $0.id == active.id }) {
-            queueIndex = newIdx
-        }
+        queueIndex = PlaybackQueueOps.activeIndexAfterPlayNext(
+            currentIndex: queueIndex,
+            mutation: mutation
+        )
         repository.bannerMessage = "Playing \"\(track.title)\" next."
         persistSession()
         refreshAutomixPreparation()
@@ -357,9 +367,11 @@ public final class PlaybackController: NSObject, ObservableObject {
         let item = updated.remove(at: from)
         updated.insert(item, at: to)
         queueTracks = updated
-        if let active = activeTrack, let newIdx = updated.firstIndex(where: { $0.id == active.id }) {
-            queueIndex = newIdx
-        }
+        queueIndex = PlaybackQueueOps.activeIndexAfterMove(
+            currentIndex: queueIndex,
+            from: from,
+            to: to
+        )
         persistSession()
         refreshAutomixPreparation()
     }
@@ -465,6 +477,8 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func handleTrackFinished() {
+        guard !didHandleTrackFinish else { return }
+        didHandleTrackFinish = true
         flushCurrentPlayHistoryIfQualified()
 
         switch repeatMode {
@@ -507,6 +521,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func preparePlayer(for track: Track, seekTo seconds: Double, autoPlay: Bool) {
+        didHandleTrackFinish = false
         finishActiveListeningSession()
         stopProgressTimer()
         automixTimer?.invalidate()
@@ -830,7 +845,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         let artPath = track.artworkPath
         let customLyrics = repository.lyricsOverride(for: track.id)
         Task {
-            let palette = ArtworkPaletteExtractor.extract(from: artPath)
+            var palette = ArtworkPaletteExtractor.extract(from: artPath)
             let lyrics: ParsedLyrics?
             if let customLyrics {
                 lyrics = LyricsEngine.parseLrc(customLyrics, sourceLabel: "Snoozy Lyrics")
@@ -844,9 +859,32 @@ public final class PlaybackController: NSObject, ObservableObject {
                 }
                 lyrics = resolved
             }
+            // Online tracks carry no local artwork file. Download the cover
+            // so the palette and the Lock Screen artwork use the real image
+            // instead of the generated fallback. Keyed by URL: a late
+            // completion for a previous track is discarded by the ID check.
+            var remoteImage: UIImage?
+            if artPath == nil,
+               let artworkKey = track.artworkURLString, !artworkKey.isEmpty,
+               let artworkURL = track.remoteArtworkURL {
+                var request = URLRequest(url: artworkURL)
+                request.timeoutInterval = 10
+                if let (data, response) = try? await URLSession.shared.data(for: request),
+                   let http = response as? HTTPURLResponse,
+                   (200..<300).contains(http.statusCode),
+                   let image = UIImage(data: data) {
+                    remoteImage = image
+                    palette = ArtworkPaletteExtractor.extract(from: image, cacheKey: artworkKey)
+                }
+            }
             await MainActor.run {
                 if self.activeTrack?.id == track.id {
                     self.activePalette = palette
+                    if let remoteImage, let artworkKey = track.artworkURLString {
+                        self.nowPlayingRemoteArtwork = (key: artworkKey, image: remoteImage)
+                    } else if self.nowPlayingRemoteArtwork?.key != track.artworkURLString {
+                        self.nowPlayingRemoteArtwork = nil
+                    }
                     self.activeLyrics = lyrics
                     self.activeLyricsOverride = customLyrics
                     self.cachedNowPlayingArtworkKey = nil
@@ -1237,9 +1275,16 @@ public final class PlaybackController: NSObject, ObservableObject {
             info[MPMediaItemPropertyDiscNumber] = discNum
         }
 
-        let artKey = "\(track.id)|\(track.artworkPath ?? "")|\(track.title)|\(track.artist)"
+        let remoteArtworkKey = track.artworkURLString ?? ""
+        let remoteLoaded = nowPlayingRemoteArtwork?.key == remoteArtworkKey && !remoteArtworkKey.isEmpty
+        let artKey = "\(track.id)|\(track.artworkPath ?? "")|\(remoteArtworkKey)|\(remoteLoaded)|\(track.title)|\(track.artist)"
         if cachedNowPlayingArtworkKey != artKey || cachedNowPlayingArtwork == nil {
-            let highResSquare = Self.buildLockScreenFullResolutionArtwork(for: track, palette: activePalette)
+            let remoteImage = remoteLoaded ? nowPlayingRemoteArtwork?.image : nil
+            let highResSquare = Self.buildLockScreenFullResolutionArtwork(
+                for: track,
+                palette: activePalette,
+                remoteImage: remoteImage
+            )
             let fullBounds = CGSize(width: 1024, height: 1024)
             cachedNowPlayingArtwork = MPMediaItemArtwork(boundsSize: fullBounds) { requestedSize in
                 guard requestedSize.width > 0,
@@ -1267,14 +1312,16 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     /// Generates an opaque 1024x1024 square high-resolution album cover so iOS Lock Screen
     /// supports tapping compact artwork to expand into full-screen Lock Screen album artwork.
-    private static func buildLockScreenFullResolutionArtwork(for track: Track, palette: ArtworkPalette) -> UIImage {
+    private static func buildLockScreenFullResolutionArtwork(for track: Track, palette: ArtworkPalette, remoteImage: UIImage? = nil) -> UIImage {
         let canvasSize = CGSize(width: 1024, height: 1024)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
         format.opaque = true
 
-        if let artPath = track.artworkPath,
-           let sourceImage = SnoozyArtworkCache.loadThumbnail(at: artPath, pointSize: 1024) ?? UIImage(contentsOfFile: artPath) {
+        let localSource = track.artworkPath.flatMap {
+            SnoozyArtworkCache.loadThumbnail(at: $0, pointSize: 1024) ?? UIImage(contentsOfFile: $0)
+        }
+        if let sourceImage = localSource ?? remoteImage {
             return UIGraphicsImageRenderer(size: canvasSize, format: format).image { ctx in
                 UIColor.black.setFill()
                 ctx.fill(CGRect(origin: .zero, size: canvasSize))

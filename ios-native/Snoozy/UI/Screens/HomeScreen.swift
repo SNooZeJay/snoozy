@@ -258,6 +258,7 @@ public struct HomeScreen: View {
                                 title: track.title,
                                 subtitle: track.artist,
                                 artworkPath: track.artworkPath,
+                                remoteArtworkURL: track.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 playback.playTrack(track, queue: recents)
@@ -306,6 +307,7 @@ public struct HomeScreen: View {
                                 title: album.title,
                                 subtitle: album.artist,
                                 artworkPath: album.artworkPath,
+                                remoteArtworkURL: album.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 onOpenAlbum(album.id)
@@ -417,6 +419,7 @@ public struct HomeScreen: View {
                                 title: track.title,
                                 subtitle: track.artist,
                                 artworkPath: track.artworkPath,
+                                remoteArtworkURL: track.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 playback.playTrack(track, queue: favs)
@@ -460,6 +463,7 @@ public struct HomeScreen: View {
                                     } else {
                                         SnoozyPlaylistCollageView(
                                             artworkPaths: tracks.map(\.artworkPath),
+                                            remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                                             size: layout.shelfItemSize,
                                             cornerRadius: 14,
                                             theme: theme
@@ -609,6 +613,7 @@ public struct HomeScreen: View {
         title: String,
         subtitle: String,
         artworkPath: String?,
+        remoteArtworkURL: URL? = nil,
         size: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
@@ -616,6 +621,7 @@ public struct HomeScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 SnoozyArtworkView(
                     artworkPath: artworkPath,
+                    remoteArtworkURL: remoteArtworkURL,
                     size: size,
                     cornerRadius: 14,
                     theme: theme

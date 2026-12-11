@@ -1000,6 +1000,7 @@ public struct LibraryScreen: View {
                                 } else {
                                     SnoozyPlaylistCollageView(
                                         artworkPaths: tracks.map(\.artworkPath),
+                                        remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                                         size: tileSize,
                                         cornerRadius: 16,
                                         theme: theme
@@ -1068,6 +1069,7 @@ public struct LibraryScreen: View {
                                         } else {
                                             SnoozyPlaylistCollageView(
                                                 artworkPaths: tracks.map(\.artworkPath),
+                                                remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                                                 size: 48,
                                                 cornerRadius: 10,
                                                 theme: theme

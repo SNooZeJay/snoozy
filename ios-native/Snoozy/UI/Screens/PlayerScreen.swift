@@ -15,6 +15,10 @@ public struct PlayerScreen: View {
     public let onClose: () -> Void
     public let onOpenArtist: (String) -> Void
     public let onOpenAlbum: (String) -> Void
+    /// Downloads a remote track for offline playback through the same
+    /// StreamingService path as the song options menu. Optional so previews
+    /// and tests can omit the streaming stack.
+    public var onDownloadForOffline: ((Track) async -> Void)? = nil
 
     @State private var mode: NowPlayingViewMode = .artwork
     @State private var isScrubbing: Bool = false
@@ -25,6 +29,7 @@ public struct PlayerScreen: View {
     @State private var showTrackInfoSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
     @State private var isStartingRadio: Bool = false
+    @State private var isDownloadingOffline: Bool = false
 
     private static let speedChoices: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
@@ -35,7 +40,8 @@ public struct PlayerScreen: View {
         artworkNamespace: Namespace.ID? = nil,
         onClose: @escaping () -> Void,
         onOpenArtist: @escaping (String) -> Void,
-        onOpenAlbum: @escaping (String) -> Void
+        onOpenAlbum: @escaping (String) -> Void,
+        onDownloadForOffline: ((Track) async -> Void)? = nil
     ) {
         self.repository = repository
         self.playback = playback
@@ -44,6 +50,7 @@ public struct PlayerScreen: View {
         self.onClose = onClose
         self.onOpenArtist = onOpenArtist
         self.onOpenAlbum = onOpenAlbum
+        self.onDownloadForOffline = onDownloadForOffline
     }
 
     public var body: some View {
@@ -377,6 +384,7 @@ public struct PlayerScreen: View {
                 HStack(spacing: 12) {
                     SnoozyArtworkView(
                         artworkPath: track.artworkPath,
+                        remoteArtworkURL: track.remoteArtworkURL,
                         size: 50,
                         cornerRadius: 10,
                         theme: theme
@@ -442,6 +450,17 @@ public struct PlayerScreen: View {
                         isFav ? "Undo Favorite" : "Favorite",
                         systemImage: isFav ? "star.slash" : "star.fill"
                     )
+                }
+                if track.isRemote, onDownloadForOffline != nil {
+                    Button {
+                        downloadForOfflineNowPlaying(track)
+                    } label: {
+                        Label(
+                            isDownloadingOffline ? "Downloading…" : "Download for Offline",
+                            systemImage: isDownloadingOffline ? "arrow.down.circle" : "arrow.down.to.line"
+                        )
+                    }
+                    .disabled(isDownloadingOffline)
                 }
             }
 
@@ -516,6 +535,17 @@ public struct PlayerScreen: View {
                 )
         }
         .accessibilityLabel("More options")
+    }
+
+    /// Runs the shared Download for Offline path for the track captured at
+    /// tap time, so queue changes cannot redirect the download.
+    private func downloadForOfflineNowPlaying(_ track: Track) {
+        guard !isDownloadingOffline, let onDownloadForOffline else { return }
+        isDownloadingOffline = true
+        Task { @MainActor in
+            defer { isDownloadingOffline = false }
+            await onDownloadForOffline(track)
+        }
     }
 
     private func startRadio(for track: Track) {
@@ -779,6 +809,7 @@ public struct PlayerScreen: View {
                                 HStack(spacing: 10) {
                                     SnoozyArtworkView(
                                         artworkPath: item.artworkPath,
+                                        remoteArtworkURL: item.remoteArtworkURL,
                                         size: 44,
                                         cornerRadius: 9,
                                         theme: theme
@@ -1168,6 +1199,7 @@ public struct TrackInfoSheetView: View {
                     HStack(spacing: 14) {
                         SnoozyArtworkView(
                             artworkPath: track.artworkPath,
+                            remoteArtworkURL: track.remoteArtworkURL,
                             size: 68,
                             cornerRadius: 14,
                             theme: theme

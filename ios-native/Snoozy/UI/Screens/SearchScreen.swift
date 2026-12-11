@@ -387,6 +387,7 @@ public struct SearchScreen: View {
                                         } else {
                                             SnoozyPlaylistCollageView(
                                                 artworkPaths: pTracks.map(\.artworkPath),
+                                                remoteArtworkURLs: pTracks.map(\.remoteArtworkURL),
                                                 size: 46,
                                                 cornerRadius: 8,
                                                 theme: theme

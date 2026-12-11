@@ -71,4 +71,51 @@ final class SnoozyStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: storeURL.path, isDirectory: &isDirectory))
         XCTAssertTrue(isDirectory.boolValue)
     }
+
+    func testPlaylistRemoteTrackSnapshotsRoundTrip() throws {
+        let (store, _) = try makeStore()
+        let remote = Track(
+            id: "youTube:video1",
+            title: "Online Song",
+            artist: "Online Artist",
+            album: "Online Album",
+            duration: 200,
+            relativePath: "Streams/youTube",
+            artworkPath: nil,
+            addedAt: 42,
+            onlineProvider: .youTube,
+            artworkURLString: "https://example.com/cover=w544-h544",
+            onlineID: "video1"
+        )
+        let updated = store.update { state in
+            state.playlists = [Playlist(id: "p1", name: "Mixed", trackIds: [remote.id], createdAt: 1)]
+            state.playlistRemoteTracks = [remote]
+        }
+
+        let data = try JSONEncoder().encode(updated)
+        let decoded = try JSONDecoder().decode(PersistedAppState.self, from: data)
+        XCTAssertEqual(decoded.playlistRemoteTracks.count, 1)
+        XCTAssertEqual(decoded.playlistRemoteTracks.first?.id, remote.id)
+        XCTAssertEqual(
+            decoded.playlistRemoteTracks.first?.artworkURLString,
+            "https://example.com/cover=w544-h544"
+        )
+        XCTAssertEqual(decoded.playlistRemoteTracks.first?.onlineID, "video1")
+    }
+
+    func testLegacyStateWithoutPlaylistSnapshotsDecodes() throws {
+        let json = #"{"playlists":[]}"#
+        let decoded = try JSONDecoder().decode(PersistedAppState.self, from: Data(json.utf8))
+        XCTAssertTrue(decoded.playlistRemoteTracks.isEmpty)
+    }
+
+    func testAlbumRemoteArtworkDecodesAndLegacyAlbumDefaultsToNil() throws {
+        let withArtwork = #"{"id":"k","title":"T","artist":"A","artworkURLString":"https://example.com/a.jpg","trackIds":[],"duration":1,"addedAt":2}"#
+        let album = try JSONDecoder().decode(Album.self, from: Data(withArtwork.utf8))
+        XCTAssertEqual(album.remoteArtworkURL?.absoluteString, "https://example.com/a.jpg")
+
+        let legacy = #"{"id":"k","title":"T","artist":"A","trackIds":[],"duration":1,"addedAt":2}"#
+        let legacyAlbum = try JSONDecoder().decode(Album.self, from: Data(legacy.utf8))
+        XCTAssertNil(legacyAlbum.remoteArtworkURL)
+    }
 }

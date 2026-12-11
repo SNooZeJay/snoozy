@@ -136,6 +136,7 @@ public struct PlaylistDetailScreen: View {
                     } else {
                         SnoozyPlaylistCollageView(
                             artworkPaths: tracks.map(\.artworkPath),
+                            remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                             size: layout.detailHeroArtworkSize,
                             cornerRadius: 20,
                             theme: theme

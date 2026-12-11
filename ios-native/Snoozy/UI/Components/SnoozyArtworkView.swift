@@ -404,49 +404,67 @@ public struct SnoozyArtworkView: View {
 
 public struct SnoozyPlaylistCollageView: View {
     public let artworkPaths: [String?]
+    /// Remote covers aligned by index with `artworkPaths`, so online tracks
+    /// in a playlist contribute their real artwork instead of a placeholder.
+    public let remoteArtworkURLs: [URL?]
     public let size: CGFloat
     public let cornerRadius: CGFloat
     public let theme: SnoozyThemeColors
 
     public init(
         artworkPaths: [String?],
+        remoteArtworkURLs: [URL?] = [],
         size: CGFloat = 48,
         cornerRadius: CGFloat = 14,
         theme: SnoozyThemeColors
     ) {
         self.artworkPaths = artworkPaths
+        self.remoteArtworkURLs = remoteArtworkURLs
         self.size = size
         self.cornerRadius = cornerRadius
         self.theme = theme
     }
 
     public var body: some View {
-        let distinct = Array(artworkPaths.compactMap { $0 }.prefix(4))
-        if distinct.count < 4 {
-            SnoozyArtworkView(
-                artworkPath: distinct.first,
-                size: size,
-                cornerRadius: cornerRadius,
-                theme: theme
-            )
-        } else {
-            let cell = (size - 2) / 2
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
-                    SnoozyArtworkView(artworkPath: distinct[0], size: cell, cornerRadius: 4, theme: theme)
-                    SnoozyArtworkView(artworkPath: distinct[1], size: cell, cornerRadius: 4, theme: theme)
-                }
-                HStack(spacing: 2) {
-                    SnoozyArtworkView(artworkPath: distinct[2], size: cell, cornerRadius: 4, theme: theme)
-                    SnoozyArtworkView(artworkPath: distinct[3], size: cell, cornerRadius: 4, theme: theme)
-                }
+        let count = max(artworkPaths.count, remoteArtworkURLs.count)
+        var pairs: [(path: String?, url: URL?)] = []
+        for index in 0..<count {
+            let path = index < artworkPaths.count ? artworkPaths[index] : nil
+            let url = index < remoteArtworkURLs.count ? remoteArtworkURLs[index] : nil
+            if path != nil || url != nil {
+                pairs.append((path: path, url: url))
             }
-            .frame(width: size, height: size)
-            .clipShape(shape)
-            .overlay(
-                shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
-            )
+        }
+        let shown = Array(pairs.prefix(4))
+
+        Group {
+            if shown.count < 4 {
+                SnoozyArtworkView(
+                    artworkPath: shown.first?.path,
+                    remoteArtworkURL: shown.first?.url,
+                    size: size,
+                    cornerRadius: cornerRadius,
+                    theme: theme
+                )
+            } else {
+                let cell = (size - 2) / 2
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                VStack(spacing: 2) {
+                    HStack(spacing: 2) {
+                        SnoozyArtworkView(artworkPath: shown[0].path, remoteArtworkURL: shown[0].url, size: cell, cornerRadius: 4, theme: theme)
+                        SnoozyArtworkView(artworkPath: shown[1].path, remoteArtworkURL: shown[1].url, size: cell, cornerRadius: 4, theme: theme)
+                    }
+                    HStack(spacing: 2) {
+                        SnoozyArtworkView(artworkPath: shown[2].path, remoteArtworkURL: shown[2].url, size: cell, cornerRadius: 4, theme: theme)
+                        SnoozyArtworkView(artworkPath: shown[3].path, remoteArtworkURL: shown[3].url, size: cell, cornerRadius: 4, theme: theme)
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                )
+            }
         }
     }
 }

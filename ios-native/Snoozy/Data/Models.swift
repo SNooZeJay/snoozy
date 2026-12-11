@@ -247,6 +247,9 @@ public struct Album: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var year: String?
     public var descriptionText: String?
     public var artworkPath: String?
+    /// Remote cover for albums built from online tracks. Optional so
+    /// existing state files keep decoding.
+    public var artworkURLString: String?
     public var trackIds: [String]
     public var duration: Double
     public var addedAt: Int64
@@ -258,6 +261,7 @@ public struct Album: Identifiable, Codable, Equatable, Hashable, Sendable {
         year: String? = nil,
         descriptionText: String? = nil,
         artworkPath: String? = nil,
+        artworkURLString: String? = nil,
         trackIds: [String],
         duration: Double,
         addedAt: Int64
@@ -268,9 +272,15 @@ public struct Album: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.year = year
         self.descriptionText = descriptionText
         self.artworkPath = artworkPath
+        self.artworkURLString = artworkURLString
         self.trackIds = trackIds
         self.duration = duration
         self.addedAt = addedAt
+    }
+
+    public var remoteArtworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
     }
 }
 

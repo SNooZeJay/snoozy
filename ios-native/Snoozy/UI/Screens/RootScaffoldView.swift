@@ -260,6 +260,9 @@ public struct RootScaffoldView: View {
                 },
                 onOpenAlbum: { albumKey in
                     navPath.append(NavigationDestination.album(albumKey))
+                },
+                onDownloadForOffline: { track in
+                    await streaming.downloadForOffline(track)
                 }
             )
         }

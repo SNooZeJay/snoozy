@@ -534,6 +534,90 @@ final class YouTubeArtistPageTests: XCTestCase {
         XCTAssertTrue(tracks.last?.isExplicit ?? false)
     }
 
+    func testDiscographyEndpointsFromShelfHeaders() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Albums"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPADUCtest","params":"ggMIegYIARoCAQI%3D"}}}},"contents":[]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Singles & EPs"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPADUCtest2","params":"ggMIegYIAhoCAQI%3D"}}}},"contents":[]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Videos"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"VLother","params":"ggMCCAI%3D"}}}},"contents":[]}}
+        ]}}}}]}}}
+        """
+        let endpoints = YouTubeMusicProvider.discographyEndpoints(from: Data(fixture.utf8))
+
+        XCTAssertEqual(endpoints.albums?.browseID, "MPADUCtest")
+        XCTAssertEqual(endpoints.albums?.params, "ggMIegYIARoCAQI%3D")
+        XCTAssertEqual(endpoints.singles?.browseID, "MPADUCtest2")
+        XCTAssertEqual(endpoints.singles?.params, "ggMIegYIAhoCAQI%3D")
+    }
+
+    func testDiscographyGridParsesAlbumsAndSingles() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"gridRenderer":{"items":[
+            {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Album One"}]},"subtitle":{"runs":[{"text":"Album • 2020"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_album1"}},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/a=w226-h226"}]}}}}},
+            {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Single One"}]},"subtitle":{"runs":[{"text":"Single • 2021"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_single1"}}}},
+            {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"EP One"}]},"subtitle":{"runs":[{"text":"EP • 2022"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_ep1"}}}}
+          ]}}
+        ]}}}}]}}}
+        """
+        let albums = YouTubeMusicProvider.discographyAlbums(
+            from: Data(fixture.utf8),
+            artistName: "Daft Punk",
+            sectionTitle: "Albums"
+        )
+
+        XCTAssertEqual(albums.map(\.id), ["MPREb_album1", "MPREb_single1", "MPREb_ep1"])
+        XCTAssertEqual(albums.first?.title, "Album One")
+        XCTAssertEqual(albums.first?.year, "2020")
+        XCTAssertNil(albums.first?.kindLabel)
+        XCTAssertEqual(albums.first?.artworkURLString, "https://example.com/a=w544-h544")
+        XCTAssertEqual(albums[1].kindLabel, "Single")
+        XCTAssertEqual(albums[1].year, "2021")
+        XCTAssertEqual(albums[2].kindLabel, "EP")
+        XCTAssertEqual(albums[2].year, "2022")
+    }
+
+    func testDiscographyContinuationToken() {
+        let fixture = """
+        {"contents":[{"continuationItemRenderer":{"continuationEndpoint":{"token":"CONT123"}}}]}
+        """
+        XCTAssertEqual(YouTubeMusicProvider.continuationToken(from: Data(fixture.utf8)), "CONT123")
+
+        let empty = """
+        {"contents":[]}
+        """
+        XCTAssertNil(YouTubeMusicProvider.continuationToken(from: Data(empty.utf8)))
+    }
+
+    func testMergedDiscographyDeduplicatesShelfAndFullPages() {
+        let page = YouTubeArtistPage(
+            browseID: "UCtest",
+            name: "Daft Punk",
+            imageURLString: nil,
+            monthlyListeners: nil,
+            subscriberText: nil,
+            songs: [],
+            albums: [OnlineAlbum(id: "MPREb_a1", title: "A1", artistName: "Daft Punk")],
+            singles: [OnlineAlbum(id: "MPREb_s1", title: "S1", artistName: "Daft Punk", kindLabel: "Single")],
+            videos: [],
+            relatedArtists: []
+        )
+        let merged = YouTubeMusicProvider.mergedDiscography(
+            page,
+            fullAlbums: [
+                OnlineAlbum(id: "MPREb_a1", title: "A1", artistName: "Daft Punk"),
+                OnlineAlbum(id: "MPREb_a2", title: "A2", artistName: "Daft Punk")
+            ],
+            fullSingles: [
+                OnlineAlbum(id: "MPREb_s1", title: "S1", artistName: "Daft Punk", kindLabel: "Single"),
+                OnlineAlbum(id: "MPREb_s2", title: "S2", artistName: "Daft Punk", kindLabel: "Single")
+            ]
+        )
+
+        XCTAssertEqual(merged.albums.map(\.id), ["MPREb_a1", "MPREb_a2"])
+        XCTAssertEqual(merged.singles.map(\.id), ["MPREb_s1", "MPREb_s2"])
+    }
+
     func testAlbumPageParsesHeaderAndTracklist() {
         let page = YouTubeMusicProvider.albumPage(
             from: Data(albumBrowseFixture.utf8),

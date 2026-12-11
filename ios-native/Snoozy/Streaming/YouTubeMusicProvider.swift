@@ -318,13 +318,180 @@ public enum YouTubeMusicProvider {
             path: "browse",
             body: ["context": innerTubeContext, "browseId": card.browseID]
         )
-        return artistPage(
+        let page = artistPage(
             from: browseData,
             browseID: card.browseID,
             cardName: card.name,
             cardImageURLString: card.imageURLString,
             cardMonthlyListeners: card.monthlyListeners
         )
+
+        // The channel shelves carry only the first releases. The Albums and
+        // Singles & EPs headers link to full discography pages, so follow
+        // them and merge without duplicating shelf entries.
+        let endpoints = discographyEndpoints(from: browseData)
+        var fullAlbums: [OnlineAlbum] = []
+        if let endpoint = endpoints.albums {
+            fullAlbums = (try? await discographyAlbums(
+                endpoint: endpoint,
+                artistName: page.name,
+                sectionTitle: "Albums"
+            )) ?? []
+        }
+        var fullSingles: [OnlineAlbum] = []
+        if let endpoint = endpoints.singles {
+            fullSingles = (try? await discographyAlbums(
+                endpoint: endpoint,
+                artistName: page.name,
+                sectionTitle: "Singles & EPs"
+            )) ?? []
+        }
+        return mergedDiscography(page, fullAlbums: fullAlbums, fullSingles: fullSingles)
+    }
+
+    /// A "view all" discography page linked from an artist shelf header.
+    struct DiscographyEndpoint: Equatable, Sendable {
+        let browseID: String
+        let params: String?
+    }
+
+    /// Shelf header endpoints for the full Albums and Singles & EPs pages.
+    static func discographyEndpoints(
+        from data: Data
+    ) -> (albums: DiscographyEndpoint?, singles: DiscographyEndpoint?) {
+        guard let root = jsonObject(from: data) else { return (nil, nil) }
+        var albums: DiscographyEndpoint?
+        var singles: DiscographyEndpoint?
+        for section in sectionList(in: root) {
+            guard let carousel = section["musicCarouselShelfRenderer"] as? [String: Any],
+                  let header = carousel["header"] as? [String: Any]
+            else { continue }
+            let title = runsText(firstValue(in: header, key: "title"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard let endpoint = firstValue(in: header, key: "browseEndpoint") as? [String: Any],
+                  let browseID = endpoint["browseId"] as? String,
+                  !browseID.isEmpty
+            else { continue }
+            let value = DiscographyEndpoint(
+                browseID: browseID,
+                params: endpoint["params"] as? String
+            )
+            if title == "albums" {
+                albums = value
+            } else if title.contains("single") {
+                singles = value
+            }
+        }
+        return (albums, singles)
+    }
+
+    /// Parses one full discography page (grid of two-row release cards).
+    static func discographyAlbums(
+        from data: Data,
+        artistName: String,
+        sectionTitle: String
+    ) -> [OnlineAlbum] {
+        guard let root = jsonObject(from: data) else { return [] }
+        var grids: [[String: Any]] = []
+        collectDicts(key: "gridRenderer", in: root, into: &grids)
+
+        var albums: [OnlineAlbum] = []
+        var seen = Set<String>()
+        for grid in grids {
+            for item in grid["items"] as? [[String: Any]] ?? [] {
+                guard let row = item["musicTwoRowItemRenderer"] as? [String: Any],
+                      let album = onlineAlbum(from: row, artistName: artistName, sectionTitle: sectionTitle),
+                      seen.insert(album.id).inserted
+                else { continue }
+                albums.append(album)
+            }
+        }
+        return albums
+    }
+
+    /// Continuation token for the next discography page, when present.
+    static func continuationToken(from data: Data) -> String? {
+        guard let root = jsonObject(from: data),
+              let item = firstValue(in: root, key: "continuationItemRenderer") as? [String: Any],
+              let endpoint = firstValue(in: item, key: "continuationEndpoint") as? [String: Any],
+              let token = endpoint["token"] as? String,
+              !token.isEmpty
+        else { return nil }
+        return token
+    }
+
+    /// Loads every page of a full discography endpoint, following
+    /// continuation tokens until the release list is exhausted.
+    static func discographyAlbums(
+        endpoint: DiscographyEndpoint,
+        artistName: String,
+        sectionTitle: String
+    ) async throws -> [OnlineAlbum] {
+        var results: [OnlineAlbum] = []
+        var seen = Set<String>()
+        var continuation: String?
+        for _ in 0..<10 {
+            var body: [String: Any] = ["context": innerTubeContext, "browseId": endpoint.browseID]
+            if let params = endpoint.params, !params.isEmpty {
+                body["params"] = params
+            }
+            if let continuation {
+                body["continuation"] = continuation
+            }
+            let data = try await postInnerTube(path: "browse", body: body)
+            for album in discographyAlbums(from: data, artistName: artistName, sectionTitle: sectionTitle)
+            where seen.insert(album.id).inserted {
+                results.append(album)
+            }
+            continuation = continuationToken(from: data)
+            guard let continuation, !continuation.isEmpty else { break }
+        }
+        return results
+    }
+
+    /// Appends full-discography releases to the shelf page without duplicates.
+    static func mergedDiscography(
+        _ page: YouTubeArtistPage,
+        fullAlbums: [OnlineAlbum],
+        fullSingles: [OnlineAlbum]
+    ) -> YouTubeArtistPage {
+        var seen = Set(page.albums.map(\.id) + page.singles.map(\.id))
+        var albums = page.albums
+        var singles = page.singles
+        for album in fullAlbums where seen.insert(album.id).inserted {
+            albums.append(album)
+        }
+        for album in fullSingles where seen.insert(album.id).inserted {
+            singles.append(album)
+        }
+        return YouTubeArtistPage(
+            browseID: page.browseID,
+            name: page.name,
+            imageURLString: page.imageURLString,
+            monthlyListeners: page.monthlyListeners,
+            subscriberText: page.subscriberText,
+            songs: page.songs,
+            albums: albums,
+            singles: singles,
+            videos: page.videos,
+            relatedArtists: page.relatedArtists
+        )
+    }
+
+    private static func collectDicts(key: String, in object: Any?, into output: inout [[String: Any]]) {
+        if let dict = object as? [String: Any] {
+            if let value = dict[key] as? [String: Any] {
+                output.append(value)
+            }
+            for value in dict.values {
+                collectDicts(key: key, in: value, into: &output)
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                collectDicts(key: key, in: value, into: &output)
+            }
+        }
     }
 
     public static func albumPage(
