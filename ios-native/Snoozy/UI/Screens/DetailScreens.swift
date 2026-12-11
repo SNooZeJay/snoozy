@@ -267,6 +267,7 @@ public struct ArtistDetailScreen: View {
     public let artistName: String
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     public let theme: SnoozyThemeColors
     public let onOpenAlbum: (String) -> Void
     public let onOpenOnlineAlbum: (OnlineAlbum) -> Void
@@ -277,6 +278,7 @@ public struct ArtistDetailScreen: View {
     @State private var onlineTracks: [Track] = []
     @State private var onlinePage: YouTubeArtistPage?
     @State private var isLoadingOnlineTracks: Bool = false
+    @State private var isDownloadingAll: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.snoozyLayout) private var layout
 
@@ -284,6 +286,7 @@ public struct ArtistDetailScreen: View {
         artistName: String,
         repository: LibraryRepository,
         playback: PlaybackController,
+        streaming: StreamingService,
         theme: SnoozyThemeColors,
         onOpenAlbum: @escaping (String) -> Void,
         onOpenOnlineAlbum: @escaping (OnlineAlbum) -> Void = { _ in },
@@ -293,6 +296,7 @@ public struct ArtistDetailScreen: View {
         self.artistName = artistName
         self.repository = repository
         self.playback = playback
+        self.streaming = streaming
         self.theme = theme
         self.onOpenAlbum = onOpenAlbum
         self.onOpenOnlineAlbum = onOpenOnlineAlbum
@@ -331,6 +335,33 @@ public struct ArtistDetailScreen: View {
             return parts.joined(separator: " · ")
         }
         return "\(SnoozyFormat.countLabel(tracks.count, "song", "songs")) · \(SnoozyFormat.countLabel(albums.count, "album", "albums"))"
+    }
+
+    private var downloadTargets: [Track] {
+        (onlinePage?.songs ?? []).map(\.asTrack)
+    }
+
+    private var allTopSongsDownloaded: Bool {
+        !downloadTargets.isEmpty
+            && downloadTargets.allSatisfy { target in
+                repository.downloadedRemoteTracks.contains { $0.id == target.id }
+            }
+    }
+
+    private func toggleDownloadAllTopSongs() {
+        guard !isDownloadingAll, !downloadTargets.isEmpty else { return }
+        isDownloadingAll = true
+        Task { @MainActor in
+            defer { isDownloadingAll = false }
+            if allTopSongsDownloaded {
+                streaming.removeDownloads(downloadTargets)
+            } else {
+                for track in downloadTargets
+                where !repository.downloadedRemoteTracks.contains(where: { $0.id == track.id }) {
+                    await streaming.downloadForOffline(track)
+                }
+            }
+        }
     }
 
     private func loadOnlineTracksIfNeeded() async {
@@ -563,7 +594,28 @@ public struct ArtistDetailScreen: View {
                         if let first = shuffled.first {
                             playback.playTrack(first, queue: shuffled, shuffleOverride: true)
                         }
-                    }
+                    },
+                    trailing: AnyView(
+                        Button {
+                            toggleDownloadAllTopSongs()
+                        } label: {
+                            Image(systemName: allTopSongsDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(theme.accent)
+                                .frame(width: 46, height: 46)
+                                .liquidGlassSurface(
+                                    cornerRadius: 23,
+                                    glassMode: repository.preferences.glassMode,
+                                    refractionIntensity: repository.preferences.refractionIntensity,
+                                    tintColor: theme.accent,
+                                    variant: .ultraClear
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(downloadTargets.isEmpty || isDownloadingAll)
+                        .opacity(downloadTargets.isEmpty ? 0.45 : 1.0)
+                        .accessibilityLabel(allTopSongsDownloaded ? "Remove downloaded top songs" : "Download top songs for offline playback")
+                    )
                 )
 
                 if !albums.isEmpty {

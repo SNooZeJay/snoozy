@@ -170,6 +170,20 @@ public final class StreamingService: ObservableObject {
         repository.bannerMessage = "Removed \"\(track.title)\" from downloads."
     }
 
+    /// Deletes several downloaded tracks and forgets their snapshots.
+    public func removeDownloads(_ tracks: [Track]) {
+        for track in tracks {
+            if let identifier = track.onlineCacheKey {
+                cache.removeDownload(identifier: identifier)
+            }
+            repository.forgetDownloadedTrack(track.id)
+        }
+        refreshCacheSize()
+        repository.bannerMessage = tracks.count == 1
+            ? "Removed download."
+            : "Removed \(tracks.count) downloads."
+    }
+
     public func refreshCacheSize() {
         cacheSizeBytes = cache.totalSizeBytes()
     }

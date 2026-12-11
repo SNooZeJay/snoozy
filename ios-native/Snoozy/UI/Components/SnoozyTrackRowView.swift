@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// IDs of tracks downloaded for offline playback, injected at the root so
+/// every track row can show its downloaded badge without per-screen wiring.
+private struct DownloadedTrackIDsKey: EnvironmentKey {
+    static let defaultValue: Set<String> = []
+}
+
+extension EnvironmentValues {
+    var snoozyDownloadedTrackIDs: Set<String> {
+        get { self[DownloadedTrackIDsKey.self] }
+        set { self[DownloadedTrackIDsKey.self] = newValue }
+    }
+}
+
 public struct SnoozyTrackRowView: View {
     public let track: Track
     public let subtitle: String
@@ -15,6 +28,8 @@ public struct SnoozyTrackRowView: View {
     public var onPlayNext: (() -> Void)? = nil
     public var onAddToQueue: (() -> Void)? = nil
     public var onToggleFavorite: (() -> Void)? = nil
+
+    @Environment(\.snoozyDownloadedTrackIDs) private var downloadedTrackIDs
 
     public init(
         track: Track,
@@ -115,6 +130,12 @@ public struct SnoozyTrackRowView: View {
                                     .lineLimit(1)
                             }
                             HStack(spacing: 6) {
+                                if downloadedTrackIDs.contains(track.id) {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(theme.accent)
+                                        .accessibilityLabel("Downloaded")
+                                }
                                 Text(subtitle)
                                     .font(SnoozyTypography.footnote(13))
                                     .foregroundStyle(theme.inkMuted)

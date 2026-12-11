@@ -160,6 +160,7 @@ public struct RootScaffoldView: View {
                                     artistName: name,
                                     repository: repository,
                                     playback: playback,
+                                    streaming: streaming,
                                     theme: theme,
                                     onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
                                     onOpenOnlineAlbum: { navPath.append(NavigationDestination.onlineAlbum($0)) },
@@ -246,6 +247,10 @@ public struct RootScaffoldView: View {
                 horizontalScrollZones = frames
             }
             .environment(\.snoozyLayout, layout)
+            .environment(
+                \.snoozyDownloadedTrackIDs,
+                Set(repository.downloadedRemoteTracks.map(\.id))
+            )
         }
         .tint(theme.accent)
         .fullScreenCover(isPresented: $showFullPlayer) {
