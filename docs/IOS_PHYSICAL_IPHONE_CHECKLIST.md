@@ -20,11 +20,14 @@ Install: `https://github.com/SNooZeJay/snoozy/releases/download/v3.4.1/Snoozy-iO
 - [ ] Videos shelf: tap a video card, audio plays (audio-only is expected; no video surface in Snoozy).
 - [ ] Fans might also like: tap a related artist, their page loads.
 - [ ] Tap an album: tracklist plays in order.
+- [ ] Playlists shelf: tap a playlist, header and full tracklist load and play. Save to Library creates a local playlist that survives relaunch.
 - [ ] Explicit-content filter on: explicit tracks are absent from search/artist/radio results.
 
 ## Offline download and cached playback
 - [ ] Track menu > Download for Offline. Success banner appears; failure banner includes a reason (never silent success on a zero-byte file).
 - [ ] Airplane mode: play the downloaded track. It plays from cache with no network.
+- [ ] Library > Downloads lists downloaded tracks; downloaded rows show the green badge elsewhere (search, artist, album). Long-press a download, Remove Download deletes it.
+- [ ] Settings > Library: Export Library produces a shareable JSON. Import Library on a fresh install restores playlists, favorites, and download records (downloaded audio re-downloads on first play).
 - [ ] In Settings, switch stream quality High / Balanced / Data Saver, download another track each way: all three downloads succeed and play. (Data Saver should use a noticeably smaller format.)
 
 ## Lock Screen, background, controls

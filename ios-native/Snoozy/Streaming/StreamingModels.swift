@@ -252,6 +252,7 @@ public struct YouTubeArtistPage: Equatable, Sendable {
     public let singles: [OnlineAlbum]
     public let videos: [OnlineTrack]
     public let relatedArtists: [OnlineArtistRef]
+    public let playlists: [OnlinePlaylistRef]
 
     public var imageURL: URL? {
         guard let imageURLString else { return nil }
@@ -262,6 +263,38 @@ public struct YouTubeArtistPage: Equatable, Sendable {
 /// One album page from the browse endpoint: header metadata plus tracklist.
 public struct YouTubeAlbumPage: Equatable, Sendable {
     public let album: OnlineAlbum
+    public let songs: [OnlineTrack]
+}
+
+/// A YouTube Music playlist entry (featured or artist-made), opened through
+/// the browse endpoint when tapped.
+public struct OnlinePlaylistRef: Identifiable, Equatable, Sendable, Hashable {
+    public let id: String
+    public let title: String
+    public let author: String?
+    public let artworkURLString: String?
+
+    public init(
+        id: String,
+        title: String,
+        author: String? = nil,
+        artworkURLString: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.artworkURLString = artworkURLString
+    }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+}
+
+/// One playlist page from the browse endpoint: header metadata plus tracks.
+public struct YouTubePlaylistPage: Equatable, Sendable {
+    public let playlist: OnlinePlaylistRef
     public let songs: [OnlineTrack]
 }
 

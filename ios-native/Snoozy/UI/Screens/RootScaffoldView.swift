@@ -71,6 +71,7 @@ public enum NavigationDestination: Hashable {
     case playlist(String)
     case folder(String)
     case onlineAlbum(OnlineAlbum)
+    case onlinePlaylist(OnlinePlaylistRef)
 }
 
 public struct RootScaffoldView: View {
@@ -164,6 +165,7 @@ public struct RootScaffoldView: View {
                                     theme: theme,
                                     onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
                                     onOpenOnlineAlbum: { navPath.append(NavigationDestination.onlineAlbum($0)) },
+                                    onOpenOnlinePlaylist: { navPath.append(NavigationDestination.onlinePlaylist($0)) },
                                     onOpenRelatedArtist: { navPath.append(NavigationDestination.artist($0)) },
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )
@@ -196,6 +198,15 @@ public struct RootScaffoldView: View {
                                     album: album,
                                     repository: repository,
                                     playback: playback,
+                                    theme: theme,
+                                    onSelectTrackForMenu: { menuTrack = $0 }
+                                )
+                            case .onlinePlaylist(let playlist):
+                                OnlinePlaylistDetailScreen(
+                                    playlist: playlist,
+                                    repository: repository,
+                                    playback: playback,
+                                    streaming: streaming,
                                     theme: theme,
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )

@@ -895,6 +895,46 @@ public final class LibraryRepository: ObservableObject {
         applyPersistedState(updated)
     }
 
+    /// Builds a portable transfer of playlists, favorites, and downloads.
+    public func exportLibraryTransfer() -> LibraryTransfer {
+        LibraryTransfer(
+            exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            playlists: playlists.map { playlist in
+                LibraryTransferPlaylist(
+                    name: playlist.name,
+                    tracks: playlist.trackIds.compactMap { tracksById[$0] }
+                )
+            },
+            favorites: favoriteTracks,
+            downloaded: downloadedRemoteTracks
+        )
+    }
+
+    /// Merges a transfer into the library: new playlists are created,
+    /// missing favorites are added, and download records are restored.
+    @discardableResult
+    public func importLibraryTransfer(_ transfer: LibraryTransfer) -> (playlists: Int, favorites: Int, downloads: Int) {
+        var playlistCount = 0
+        for item in transfer.playlists
+        where !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let playlistID = createPlaylist(name: item.name) else { continue }
+            for track in item.tracks {
+                addToPlaylist(playlistId: playlistID, track: track)
+            }
+            playlistCount += 1
+        }
+        var favoriteCount = 0
+        for track in transfer.favorites where !isFavorite(track.id) {
+            toggleFavorite(track)
+            favoriteCount += 1
+        }
+        for track in transfer.downloaded {
+            recordDownloadedTrack(track)
+        }
+        bannerMessage = "Imported \(playlistCount) playlist(s), \(favoriteCount) favorite(s), \(transfer.downloaded.count) download record(s)."
+        return (playlistCount, favoriteCount, transfer.downloaded.count)
+    }
+
     public func recordPlay(trackId: String, durationListenedMs: Int64) {
         let entry = PlayHistoryEntry(
             id: UUID().uuidString,

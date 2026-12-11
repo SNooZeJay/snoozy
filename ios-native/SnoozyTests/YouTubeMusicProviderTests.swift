@@ -698,6 +698,87 @@ final class YouTubeArtistPageTests: XCTestCase {
         )
     }
 
+    func testPlaylistPageParsesHeaderAndTracks() {
+        let fixture = """
+        {"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"hypernext"}]},"subtitle":{"runs":[{"text":"Playlist"},{"text":" • "},{"text":"2026"}]},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/p=w226-h226","width":226}]}}}}},
+        "contents":{"twoColumnBrowseResultsRenderer":{
+          "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[]}}}}],
+          "secondaryContents":{"sectionListRenderer":{"contents":[
+            {"musicPlaylistShelfRenderer":{"contents":[
+              {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"vidP1"},"flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song One"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Yeule"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"5:25"}]}}}
+              ]}},
+              {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"vidP2"},"flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song Two"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"daine"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"3:52"}]}}}
+              ]}},
+              {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"CTOK123"}}}}
+            ]}}
+          ]}}}}}
+        """
+        let data = Data(fixture.utf8)
+        let ref = YouTubeMusicProvider.playlistRef(
+            from: data,
+            browseID: "VLtest",
+            fallbackTitle: "Fallback",
+            fallbackAuthor: "YouTube Music",
+            fallbackArtworkURLString: nil
+        )
+        XCTAssertEqual(ref.title, "hypernext")
+        XCTAssertEqual(ref.author, "YouTube Music")
+        XCTAssertEqual(ref.artworkURLString, "https://example.com/p=w544-h544")
+
+        let songs = YouTubeMusicProvider.playlistSongs(from: data)
+        XCTAssertEqual(songs.map(\.id), ["vidP1", "vidP2"])
+        XCTAssertEqual(songs.first?.duration ?? 0, 325, accuracy: 0.001)
+        XCTAssertEqual(songs.last?.duration ?? 0, 232, accuracy: 0.001)
+        XCTAssertEqual(YouTubeMusicProvider.continuationToken(from: data), "CTOK123")
+    }
+
+    func testArtistPageParsesPlaylistCards() {
+        let fixture = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Featured on"}]}}},"contents":[
+            {"musicTwoRowItemRenderer":{
+              "title":{"runs":[{"text":"hypernext"}]},
+              "subtitle":{"runs":[{"text":"Playlist • YouTube Music"}]},
+              "thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/f=w226-h226","width":226}]}}},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"VLRDtest","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}
+            }},
+            {"musicTwoRowItemRenderer":{
+              "title":{"runs":[{"text":"daine - complete discography"}]},
+              "subtitle":{"runs":[{"text":"Playlist • daine • 12K views"}]},
+              "thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/d=w226-h226","width":226}]}}},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLtest","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}
+            }}
+          ]}}
+        ]}}}}]}}}
+        """
+        let page = YouTubeMusicProvider.artistPage(
+            from: Data(fixture.utf8),
+            browseID: "UCtest",
+            cardName: "daine",
+            cardImageURLString: nil,
+            cardMonthlyListeners: nil
+        )
+
+        XCTAssertEqual(page.playlists.map(\.id), ["VLRDtest", "VLPLtest"])
+        XCTAssertEqual(page.playlists.first?.author, "YouTube Music")
+        XCTAssertEqual(page.playlists.last?.author, "daine")
+        XCTAssertEqual(page.playlists.first?.artworkURLString, "https://example.com/f=w544-h544")
+    }
+
+    func testBotGateFailureDetection() {
+        XCTAssertTrue(YouTubeMusicProvider.isBotGateFailure("The page needs to be reloaded."))
+        XCTAssertTrue(YouTubeMusicProvider.isBotGateFailure("The provider answered with HTTP 403."))
+        XCTAssertTrue(YouTubeMusicProvider.isBotGateFailure("Sign in to confirm you're not a bot"))
+        XCTAssertFalse(YouTubeMusicProvider.isBotGateFailure("No direct audio formats were returned."))
+        XCTAssertFalse(YouTubeMusicProvider.isBotGateFailure("This video is unavailable"))
+    }
+
     func testAlbumPageParsesHeaderAndTracklist() {
         let page = YouTubeMusicProvider.albumPage(
             from: Data(albumBrowseFixture.utf8),

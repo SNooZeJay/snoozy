@@ -104,7 +104,7 @@ const browseId = find(find(search, "musicCardShelfRenderer"), "browseEndpoint")?
 check("artist resolvable", Boolean(browseId), browseId || "");
 const artistBrowse = await post("browse", { browseId });
 const secs = sectionList(artistBrowse);
-let topSongs = 0, albums = [], singles = [], related = [];
+let topSongs = 0, albums = [], singles = [], related = [], playlists = [];
 const seenAlbum = new Set();
 for (const sec of secs) {
   const shelf = sec.musicShelfRenderer;
@@ -123,6 +123,8 @@ for (const sec of secs) {
       (title.toLowerCase().includes("single") ? singles : albums).push(entry);
     } else if (bid.startsWith("UC")) {
       related.push({ name: runsText(row.title), art });
+    } else if (bid.startsWith("VL")) {
+      playlists.push({ title: runsText(row.title), id: bid, art });
     }
   }
 }
@@ -132,6 +134,11 @@ check("singles shelf has artwork urls", singles.length > 0 && singles.slice(0, 3
 check("related artists have artwork urls", related.length > 0 && related.slice(0, 3).every(a => a.art), `${related.length} artists`);
 if (albums[0]) check("album artwork fetches as image", await artworkOk(albums[0].art), albums[0].title);
 if (related[0]) check("related artist artwork fetches as image", await artworkOk(related[0].art), related[0].name);
+check("playlists parsed with artwork urls", playlists.length === 0 || playlists.slice(0, 3).every(p => p.art), `${playlists.length} playlists`);
+if (playlists[0]) {
+  const plRoot = await post("browse", { browseId: playlists[0].id });
+  check(`playlist tracklist loads: ${playlists[0].title}`, trackCount(plRoot) > 0, `${trackCount(plRoot)} tracks`);
+}
 
 for (const target of [albums[0], singles[0]].filter(Boolean)) {
   const albumRoot = await post("browse", { browseId: target.id });

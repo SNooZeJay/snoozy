@@ -139,6 +139,11 @@ public enum YouTubeMusicProvider {
 
         // Top-songs and album rows carry extra columns: plays, then a
         // duration or the album name. Fold those in when present.
+        if flexColumns.count == 3, metadata.duration == nil,
+           let clock = parseClockDuration(flexColumnText(flexColumns[2]) ?? "") {
+            // Playlist rows: title, artist, duration.
+            metadata.duration = clock
+        }
         if flexColumns.count >= 4 {
             let playsText = flexColumnText(flexColumns[2]) ?? ""
             let fourthText = flexColumnText(flexColumns[3]) ?? ""
@@ -410,15 +415,21 @@ public enum YouTubeMusicProvider {
         return albums
     }
 
-    /// Continuation token for the next discography page, when present.
+    /// Continuation token for the next discography or playlist page.
+    /// Modern responses nest the token under continuationCommand.
     static func continuationToken(from data: Data) -> String? {
         guard let root = jsonObject(from: data),
               let item = firstValue(in: root, key: "continuationItemRenderer") as? [String: Any],
-              let endpoint = firstValue(in: item, key: "continuationEndpoint") as? [String: Any],
-              let token = endpoint["token"] as? String,
-              !token.isEmpty
+              let endpoint = firstValue(in: item, key: "continuationEndpoint") as? [String: Any]
         else { return nil }
-        return token
+        if let token = endpoint["token"] as? String, !token.isEmpty {
+            return token
+        }
+        if let command = endpoint["continuationCommand"] as? [String: Any],
+           let token = command["token"] as? String, !token.isEmpty {
+            return token
+        }
+        return nil
     }
 
     /// Loads every page of a full discography endpoint, following
@@ -477,6 +488,126 @@ public enum YouTubeMusicProvider {
         }
     }
 
+    /// Loads a YouTube Music playlist page, following continuation tokens
+    /// so long playlists return every track in order.
+    public static func playlistPage(
+        browseID: String,
+        fallbackTitle: String,
+        fallbackAuthor: String? = nil,
+        fallbackArtworkURLString: String? = nil
+    ) async throws -> YouTubePlaylistPage {
+        var ref: OnlinePlaylistRef?
+        var songs: [OnlineTrack] = []
+        var seen = Set<String>()
+        var continuation: String?
+        for _ in 0..<20 {
+            var body: [String: Any] = ["context": innerTubeContext, "browseId": browseID]
+            if let continuation {
+                body["continuation"] = continuation
+            }
+            let data = try await postInnerTube(path: "browse", body: body)
+            if ref == nil {
+                ref = playlistRef(
+                    from: data,
+                    browseID: browseID,
+                    fallbackTitle: fallbackTitle,
+                    fallbackAuthor: fallbackAuthor,
+                    fallbackArtworkURLString: fallbackArtworkURLString
+                )
+            }
+            for song in playlistSongs(from: data) where seen.insert(song.id).inserted {
+                songs.append(song)
+            }
+            continuation = continuationToken(from: data)
+            guard let continuation, !continuation.isEmpty else { break }
+        }
+        let resolvedRef = ref ?? OnlinePlaylistRef(
+            id: browseID,
+            title: fallbackTitle,
+            author: fallbackAuthor,
+            artworkURLString: fallbackArtworkURLString
+        )
+        let finished = songs.map {
+            trackWithAlbum($0, albumTitle: resolvedRef.title, artistName: resolvedRef.author ?? "", artworkURLString: resolvedRef.artworkURLString)
+        }
+        return YouTubePlaylistPage(playlist: resolvedRef, songs: finished)
+    }
+
+    static func playlistRef(
+        from data: Data,
+        browseID: String,
+        fallbackTitle: String,
+        fallbackAuthor: String?,
+        fallbackArtworkURLString: String?
+    ) -> OnlinePlaylistRef {
+        let fallback = OnlinePlaylistRef(
+            id: browseID,
+            title: fallbackTitle,
+            author: fallbackAuthor,
+            artworkURLString: fallbackArtworkURLString
+        )
+        guard let root = jsonObject(from: data), let header = headerRenderer(in: root) else {
+            return fallback
+        }
+        let title = runsText(header["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return fallback }
+
+        let subtitle = runsText(header["subtitle"])
+        let parts = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let authorCandidate = parts.dropFirst().first {
+            !($0.count == 4 && $0.allSatisfy { $0.isNumber })
+        }
+        let artwork = thumbnailURL(in: header["thumbnail"] as? [String: Any])
+            ?? thumbnailURL(in: header["foregroundThumbnail"] as? [String: Any])
+            ?? fallbackArtworkURLString
+        return OnlinePlaylistRef(
+            id: browseID,
+            title: title,
+            author: authorCandidate ?? fallbackAuthor,
+            artworkURLString: artwork.map(upscaleArtwork)
+        )
+    }
+
+    /// Track rows from one playlist page response, in document order.
+    /// Handles shelf contents and append-continuation payloads alike.
+    static func playlistSongs(from data: Data) -> [OnlineTrack] {
+        guard let root = jsonObject(from: data) else { return [] }
+        var rows: [[String: Any]] = []
+        func collectItems(_ items: [[String: Any]]) {
+            for item in items {
+                if let row = item["musicResponsiveListItemRenderer"] as? [String: Any] {
+                    rows.append(row)
+                }
+            }
+        }
+        for section in sectionList(in: root) {
+            for value in section.values {
+                guard let shelf = value as? [String: Any] else { continue }
+                if let items = shelf["contents"] as? [[String: Any]] {
+                    collectItems(items)
+                }
+                if let items = shelf["continuationItems"] as? [[String: Any]] {
+                    collectItems(items)
+                }
+            }
+        }
+        if let action = firstValue(in: root, key: "appendContinuationItemsAction") as? [String: Any],
+           let items = action["continuationItems"] as? [[String: Any]] {
+            collectItems(items)
+        }
+
+        var songs: [OnlineTrack] = []
+        var seen = Set<String>()
+        for row in rows {
+            guard let track = track(from: row), seen.insert(track.id).inserted else { continue }
+            songs.append(track)
+        }
+        return songs
+    }
+
     /// Appends full-discography releases to the shelf page without duplicates.
     static func mergedDiscography(
         _ page: YouTubeArtistPage,
@@ -502,7 +633,8 @@ public enum YouTubeMusicProvider {
             albums: albums,
             singles: singles,
             videos: page.videos,
-            relatedArtists: page.relatedArtists
+            relatedArtists: page.relatedArtists,
+            playlists: page.playlists
         )
     }
 
@@ -583,7 +715,8 @@ public enum YouTubeMusicProvider {
                 albums: [],
                 singles: [],
                 videos: [],
-                relatedArtists: []
+                relatedArtists: [],
+                playlists: []
             )
         }
 
@@ -605,6 +738,8 @@ public enum YouTubeMusicProvider {
         var seenVideoIDs = Set<String>()
         var relatedArtists: [OnlineArtistRef] = []
         var seenArtistIDs = Set<String>()
+        var playlists: [OnlinePlaylistRef] = []
+        var seenPlaylistIDs = Set<String>()
 
         for section in sectionList(in: root) {
             if let shelf = section["musicShelfRenderer"] as? [String: Any] {
@@ -627,6 +762,11 @@ public enum YouTubeMusicProvider {
                         } else {
                             albums.append(album)
                         }
+                        continue
+                    }
+                    if let playlist = onlinePlaylist(from: row),
+                       seenPlaylistIDs.insert(playlist.id).inserted {
+                        playlists.append(playlist)
                         continue
                     }
                     if let videoID = watchEndpointVideoID(in: row),
@@ -654,7 +794,8 @@ public enum YouTubeMusicProvider {
             albums: albums,
             singles: singles,
             videos: videos,
-            relatedArtists: relatedArtists
+            relatedArtists: relatedArtists,
+            playlists: playlists
         )
     }
 
@@ -754,6 +895,28 @@ public enum YouTubeMusicProvider {
             artistName: artistName,
             year: year,
             kindLabel: kind,
+            artworkURLString: thumbnailURL(in: (row["thumbnail"] as? [String: Any]) ?? (row["thumbnailRenderer"] as? [String: Any])).map(upscaleArtwork)
+        )
+    }
+
+    /// Playlist cards on artist pages: playlist page type with a VL browse ID.
+    private static func onlinePlaylist(from row: [String: Any]) -> OnlinePlaylistRef? {
+        guard musicPageType(in: row) == "MUSIC_PAGE_TYPE_PLAYLIST",
+              let browseID = browseEndpointID(in: row),
+              browseID.hasPrefix("VL")
+        else { return nil }
+        let title = runsText(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let subtitle = runsText(row["subtitle"])
+        let parts = subtitle
+            .components(separatedBy: "•")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let author = parts.count > 1 ? parts[1] : nil
+        return OnlinePlaylistRef(
+            id: browseID,
+            title: title,
+            author: author,
             artworkURLString: thumbnailURL(in: (row["thumbnail"] as? [String: Any]) ?? (row["thumbnailRenderer"] as? [String: Any])).map(upscaleArtwork)
         )
     }
@@ -1216,43 +1379,73 @@ public enum YouTubeMusicProvider {
     }
 
     public static func streamURL(videoID: String, quality: StreamQualityPreference = .high) async throws -> URL {
-        let credentials = await VisitorSession.shared.credentials()
+        var credentials = await VisitorSession.shared.credentials()
         var failureReason = "No direct audio formats were returned."
-        for client in PlaybackClient.allCases {
-            do {
-                let response = try await playerResponse(
-                    videoID: videoID,
-                    client: client,
-                    credentials: credentials
-                )
-                if let reason = playabilityFailure(in: response) {
-                    failureReason = reason
-                    continue
+        for attempt in 0..<2 {
+            var sawStreamingDataWithoutURL = false
+            for client in PlaybackClient.allCases {
+                do {
+                    let response = try await playerResponse(
+                        videoID: videoID,
+                        client: client,
+                        credentials: credentials
+                    )
+                    if let reason = playabilityFailure(in: response) {
+                        failureReason = reason
+                        continue
+                    }
+                    if let url = audioURL(from: response, quality: quality) {
+                        return url
+                    }
+                    if response["streamingData"] != nil {
+                        sawStreamingDataWithoutURL = true
+                    }
+                } catch {
+                    failureReason = error.localizedDescription
                 }
-                if let url = audioURL(from: response, quality: quality) {
-                    return url
-                }
-            } catch {
-                failureReason = error.localizedDescription
             }
+            // Bot-gate answers (reload/sign-in/403) often mean the cached
+            // visitor session went stale. Refresh it once and retry.
+            if attempt == 0, isBotGateFailure(failureReason) {
+                await VisitorSession.shared.invalidate()
+                credentials = await VisitorSession.shared.credentials()
+                continue
+            }
+            if sawStreamingDataWithoutURL {
+                failureReason = "This video only offers SABR/PoToken-protected streams, which Snoozy cannot resolve yet."
+            }
+            break
         }
         throw StreamingError.provider("YouTube Music could not start this track. \(failureReason)")
+    }
+
+    /// Internal for tests: bot-gate answers that justify one fresh-visitor retry.
+    static func isBotGateFailure(_ message: String) -> Bool {
+        let lowered = message.lowercased()
+        return ["reload", "sign in", "login required", "bot", "403", "429"].contains {
+            lowered.contains($0)
+        }
     }
 
     /// The visionOS player still returns unsigned direct audio URLs. The web
     /// clients now answer with signature ciphers that need a JavaScript
     /// solver, the TV client is bot-gated, and the Android Music client is
-    /// rejected, so iOS and Android are the fallbacks.
+    /// rejected, so iOS, Android, and Android VR are the fallbacks. Full
+    /// BotGuard PoToken generation is not implemented: it requires running
+    /// YouTube's JS attestation challenge, which these clients do not need
+    /// while they keep returning signed direct URLs.
     private enum PlaybackClient: CaseIterable {
         case visionOS
         case iOS
         case android
+        case androidVR
 
         var name: String {
             switch self {
             case .visionOS: return "VISIONOS"
             case .iOS: return "IOS"
             case .android: return "ANDROID"
+            case .androidVR: return "ANDROID_VR"
             }
         }
 
@@ -1261,6 +1454,7 @@ public enum YouTubeMusicProvider {
             case .visionOS: return "1.02"
             case .iOS: return "20.10.4"
             case .android: return "20.10.38"
+            case .androidVR: return "1.65.10"
             }
         }
 
@@ -1269,6 +1463,7 @@ public enum YouTubeMusicProvider {
             case .visionOS: return 101
             case .iOS: return 5
             case .android: return 3
+            case .androidVR: return 28
             }
         }
 
@@ -1280,6 +1475,8 @@ public enum YouTubeMusicProvider {
                 return "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             case .android:
                 return "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+            case .androidVR:
+                return "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; en_US; Quest 3) gzip"
             }
         }
 
@@ -1298,6 +1495,12 @@ public enum YouTubeMusicProvider {
                 client["osVersion"] = "18.3.2.22D82"
             case .android:
                 client["androidSdkVersion"] = 30
+            case .androidVR:
+                client["deviceMake"] = "Oculus"
+                client["deviceModel"] = "Quest 3"
+                client["osName"] = "Android"
+                client["osVersion"] = "12L"
+                client["androidSdkVersion"] = 31
             }
             return client
         }
@@ -1318,6 +1521,10 @@ public enum YouTubeMusicProvider {
             let fresh = await YouTubeMusicProvider.fetchCredentials()
             cached = (fresh.visitor, fresh.cookie, Date())
             return fresh
+        }
+
+        func invalidate() {
+            cached = nil
         }
     }
 

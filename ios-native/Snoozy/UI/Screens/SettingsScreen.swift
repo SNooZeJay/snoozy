@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct SettingsScreen: View {
     @ObservedObject public var repository: LibraryRepository
@@ -12,6 +13,8 @@ public struct SettingsScreen: View {
     @State private var showErrorLogSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
     @State private var showClearStreamCacheAlert: Bool = false
+    @State private var exportURL: URL?
+    @State private var showTransferImporter: Bool = false
     @State private var crossfadeDraft: Double? = nil
     @Environment(\.snoozyLayout) private var layout
 
@@ -65,6 +68,9 @@ public struct SettingsScreen: View {
                 playback: playback,
                 theme: theme
             )
+        }
+        .fileImporter(isPresented: $showTransferImporter, allowedContentTypes: [.json]) { result in
+            importTransferFile(result: result)
         }
         .alert("Clear Stream Cache?", isPresented: $showClearStreamCacheAlert) {
             Button("Cancel", role: .cancel) {}
@@ -439,6 +445,46 @@ public struct SettingsScreen: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    private func exportLibraryFile() {
+        let transfer = repository.exportLibraryTransfer()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(transfer) else {
+            repository.bannerMessage = "Export failed: could not encode your library."
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SnoozyLibrary.json")
+        do {
+            try data.write(to: url, options: .atomic)
+            exportURL = url
+            repository.bannerMessage = "Library export ready to share."
+        } catch {
+            repository.bannerMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importTransferFile(result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            repository.bannerMessage = "Import failed: \(error.localizedDescription)"
+        case .success(let url):
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessing {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            guard let data = try? Data(contentsOf: url),
+                  let transfer = try? JSONDecoder().decode(LibraryTransfer.self, from: data)
+            else {
+                repository.bannerMessage = "Import failed: not a Snoozy library file."
+                return
+            }
+            _ = repository.importLibraryTransfer(transfer)
+        }
+    }
+
     // MARK: - 3. Library
 
     private func librarySection(prefs: SnoozyPreferences) -> some View {
@@ -475,6 +521,39 @@ public struct SettingsScreen: View {
                     }
                 }
                 .padding(12)
+
+                HStack(spacing: 8) {
+                    LiquidGlassButton(
+                        title: "Export Library",
+                        systemImage: "square.and.arrow.up",
+                        expandsFullWidth: true,
+                        theme: theme,
+                        preferences: prefs
+                    ) {
+                        exportLibraryFile()
+                    }
+                    LiquidGlassButton(
+                        title: "Import Library",
+                        systemImage: "square.and.arrow.down",
+                        expandsFullWidth: true,
+                        theme: theme,
+                        preferences: prefs
+                    ) {
+                        showTransferImporter = true
+                    }
+                }
+                .padding(.horizontal, 12)
+
+                if let exportURL {
+                    ShareLink(item: exportURL) {
+                        Label("Share Exported Library", systemImage: "square.and.arrow.up")
+                            .font(SnoozyTypography.body(14, bold: true))
+                            .foregroundStyle(theme.accent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+                }
 
                 rowDivider
 

@@ -347,4 +347,62 @@ final class LibraryEditingTests: XCTestCase {
         reopened.forgetDownloadedTrack(remote.id)
         XCTAssertTrue(reopened.downloadedRemoteTracks.isEmpty)
     }
+
+    @MainActor
+    func testLibraryTransferExportImportRoundTrip() throws {
+        let local = makeTrack(id: "localT", title: "Local Transfer Song")
+        let remote = Track(
+            id: "youTube:videoT",
+            title: "Remote Transfer Song",
+            artist: "Online Artist",
+            album: "Online Album",
+            duration: 175,
+            relativePath: "Streams/youTube",
+            artworkPath: nil,
+            addedAt: 3,
+            onlineProvider: .youTube,
+            artworkURLString: "https://example.com/t.jpg",
+            onlineID: "videoT"
+        )
+
+        let source = try makeRepository(tracks: [local])
+        let playlistID = try XCTUnwrap(source.createPlaylist(name: "Road Trip"))
+        source.addToPlaylist(playlistId: playlistID, track: local)
+        source.addToPlaylist(playlistId: playlistID, track: remote)
+        source.toggleFavorite(remote)
+        source.recordDownloadedTrack(remote)
+
+        let transfer = source.exportLibraryTransfer()
+        XCTAssertEqual(transfer.playlists.first?.name, "Road Trip")
+        XCTAssertEqual(transfer.playlists.first?.tracks.count, 2)
+        XCTAssertEqual(transfer.favorites.map(\.id), [remote.id])
+        XCTAssertEqual(transfer.downloaded.map(\.id), [remote.id])
+
+        let data = try JSONEncoder().encode(transfer)
+        let decoded = try JSONDecoder().decode(LibraryTransfer.self, from: data)
+
+        // Fresh store so nothing is already imported.
+        let destSupport = rootURL.appendingPathComponent("Support2", isDirectory: true)
+        let destDocuments = rootURL.appendingPathComponent("Documents2", isDirectory: true)
+        try FileManager.default.createDirectory(at: destSupport, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDocuments, withIntermediateDirectories: true)
+        let destStore = SnoozyStore(
+            fileManager: .default,
+            supportDirectory: destSupport,
+            documentsDirectory: destDocuments
+        )
+        _ = destStore.update { state in state.scannedTracks = [local] }
+        let destination = LibraryRepository(store: destStore)
+        let counts = destination.importLibraryTransfer(decoded)
+        XCTAssertEqual(counts.playlists, 1)
+        XCTAssertEqual(counts.favorites, 1)
+        XCTAssertEqual(counts.downloads, 1)
+
+        let imported = try XCTUnwrap(destination.playlists.first { $0.name == "Road Trip" })
+        XCTAssertEqual(imported.trackIds, [local.id, remote.id])
+        XCTAssertTrue(destination.isFavorite(remote.id))
+        XCTAssertEqual(destination.downloadedRemoteTracks.map(\.id), [remote.id])
+        // Remote playlist tracks resolve through merged snapshots.
+        XCTAssertNotNil(destination.tracksById[remote.id])
+    }
 }
