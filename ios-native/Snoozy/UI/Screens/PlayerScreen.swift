@@ -1130,72 +1130,82 @@ public struct PlayerScreen: View {
 
 /// Synced lyrics list. Line styling lives in per-line leaf views driven by
 /// the playback timeline, so a position tick does not rebuild the whole
-/// list. Auto-scroll suspends while the user is dragging or decelerating,
-/// plus a short grace period after they let go.
+/// list. Auto-scroll uses the iOS 17 scrollPosition binding: changes not
+/// stamped as programmatic are user scrolling, which suspends following
+/// while dragging and for a short grace period after.
 private struct SyncedLyricsListView: View {
     let lyrics: ParsedLyrics
     let playback: PlaybackController
     let offset: Double
     let accent: Color
 
-    @State private var isUserInteracting: Bool = false
+    @State private var scrollTargetID: Int?
     @State private var suppressAutoScrollUntil: Date = .distantPast
+    @State private var lastProgrammaticTargetID: Int?
+    @State private var lastProgrammaticAt: Date = .distantPast
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
-                        SyncedLyricLineView(
-                            line: line,
-                            nextLineStart: index + 1 < lyrics.lines.count
-                                ? lyrics.lines[index + 1].timeSeconds
-                                : nil,
-                            isSynced: lyrics.isSynced,
-                            offset: offset,
-                            accent: accent,
-                            playback: playback
-                        )
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
+                    SyncedLyricLineView(
+                        line: line,
+                        nextLineStart: index + 1 < lyrics.lines.count
+                            ? lyrics.lines[index + 1].timeSeconds
+                            : nil,
+                        isSynced: lyrics.isSynced,
+                        offset: offset,
+                        accent: accent,
+                        playback: playback
+                    )
+                }
+            }
+            .padding(.vertical, 24)
+        }
+        .scrollPosition(id: $scrollTargetID, anchor: .center)
+        .onChange(of: scrollTargetID) { _, newID in
+            let fromProgrammatic = newID == lastProgrammaticTargetID
+                && Date().timeIntervalSince(lastProgrammaticAt) < 1.0
+            if !fromProgrammatic {
+                suppressAutoScrollUntil = Date().addingTimeInterval(3.0)
+            }
+        }
+        .background(
+            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.2)) { _ in
+                Color.clear
+                    .onChange(of: LyricsEngine.activeLineIndex(
+                        lyrics: lyrics,
+                        positionSeconds: playback.positionSeconds,
+                        offsetSeconds: offset
+                    )) { _, newIdx in
+                        guard let newIdx,
+                              lyrics.lines.indices.contains(newIdx),
+                              Date() >= suppressAutoScrollUntil
+                        else { return }
+                        scrollProgrammatically(to: lyrics.lines[newIdx].id, animated: true)
                     }
-                }
-                .padding(.vertical, 24)
             }
-            .onScrollPhaseChanged { _, phase in
-                if phase == .interacting || phase == .decelerating {
-                    isUserInteracting = true
-                } else if phase == .idle {
-                    isUserInteracting = false
-                    suppressAutoScrollUntil = Date().addingTimeInterval(2.5)
-                }
+        )
+        .task(id: lyrics) {
+            if let idx = LyricsEngine.activeLineIndex(
+                lyrics: lyrics,
+                positionSeconds: playback.positionSeconds,
+                offsetSeconds: offset
+            ), lyrics.lines.indices.contains(idx) {
+                scrollProgrammatically(to: lyrics.lines[idx].id, animated: false)
             }
-            .background(
-                TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.2)) { _ in
-                    Color.clear
-                        .onChange(of: LyricsEngine.activeLineIndex(
-                            lyrics: lyrics,
-                            positionSeconds: playback.positionSeconds,
-                            offsetSeconds: offset
-                        )) { _, newIdx in
-                            guard let newIdx,
-                                  lyrics.lines.indices.contains(newIdx),
-                                  !isUserInteracting,
-                                  Date() >= suppressAutoScrollUntil
-                            else { return }
-                            withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
-                                proxy.scrollTo(lyrics.lines[newIdx].id, anchor: .center)
-                            }
-                        }
-                }
-            )
-            .task(id: lyrics) {
-                if let idx = LyricsEngine.activeLineIndex(
-                    lyrics: lyrics,
-                    positionSeconds: playback.positionSeconds,
-                    offsetSeconds: offset
-                ), lyrics.lines.indices.contains(idx) {
-                    proxy.scrollTo(lyrics.lines[idx].id, anchor: .center)
-                }
+        }
+    }
+
+    private func scrollProgrammatically(to lineID: Int, animated: Bool) {
+        lastProgrammaticTargetID = lineID
+        lastProgrammaticAt = Date()
+        if animated {
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
+                scrollTargetID = lineID
             }
+        } else {
+            scrollTargetID = lineID
         }
     }
 }
