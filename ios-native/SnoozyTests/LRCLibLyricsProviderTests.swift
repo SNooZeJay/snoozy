@@ -48,21 +48,21 @@ final class LRCLibLyricsProviderTests: XCTestCase {
     }
 
     func testBestMatchPrefersSyncedStudioVersion() {
-        let live = [
+        let live: [String: Any] = [
             "trackName": "One More Time (Live)",
             "artistName": "Daft Punk",
             "duration": NSNumber(value: 480),
             "syncedLyrics": "[00:01.00]Live line",
             "plainLyrics": ""
         ]
-        let studioPlain = [
+        let studioPlain: [String: Any] = [
             "trackName": "One More Time",
             "artistName": "Daft Punk",
             "duration": NSNumber(value: 320),
             "syncedLyrics": "",
             "plainLyrics": "Studio line"
         ]
-        let studioSynced = [
+        let studioSynced: [String: Any] = [
             "trackName": "One More Time",
             "artistName": "Daft Punk",
             "duration": NSNumber(value: 321),
@@ -79,14 +79,14 @@ final class LRCLibLyricsProviderTests: XCTestCase {
     }
 
     func testBestMatchRejectsWrongArtistAndWrongVersion() {
-        let wrongArtist = [
+        let wrongArtist: [String: Any] = [
             "trackName": "One More Time",
             "artistName": "Someone Else",
             "duration": NSNumber(value: 320),
             "syncedLyrics": "[00:01.00]Wrong artist",
             "plainLyrics": ""
         ]
-        let wrongVersion = [
+        let wrongVersion: [String: Any] = [
             "trackName": "One More Time",
             "artistName": "Daft Punk",
             "duration": NSNumber(value: 300),
@@ -103,7 +103,7 @@ final class LRCLibLyricsProviderTests: XCTestCase {
     }
 
     func testBestMatchNormalizesFeaturedArtistTitles() {
-        let candidate = [
+        let candidate: [String: Any] = [
             "trackName": "One More Time (feat. Romanthony)",
             "artistName": "Daft Punk",
             "duration": NSNumber(value: 320),
