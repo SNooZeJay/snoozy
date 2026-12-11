@@ -59,6 +59,10 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// duplicate completion events cannot advance the queue twice.
     private var didHandleTrackFinish: Bool = false
     private var activeLyricsOverride: String? = nil
+    /// Session cache of provider/local lyric resolutions keyed by track ID,
+    /// including negative results, so replaying a track does not repeat the
+    /// YouTube Music and LRCLIB requests. Custom overrides bypass it.
+    private var lyricsCache: [String: ParsedLyrics?] = [:]
     private var notificationTokens: [NSObjectProtocol] = []
     private var cancellables = Set<AnyCancellable>()
 
@@ -850,12 +854,18 @@ public final class PlaybackController: NSObject, ObservableObject {
             if let customLyrics {
                 lyrics = LyricsEngine.parseLrc(customLyrics, sourceLabel: "Snoozy Lyrics")
             } else {
-                var resolved = await AudioScanner.loadLyrics(for: track, documentsURL: docsURL)
-                if resolved == nil, track.onlineProvider == .youTube, let videoID = track.onlineID {
-                    resolved = try? await YouTubeMusicProvider.lyrics(videoID: videoID)
-                }
-                if resolved == nil {
-                    resolved = await LRCLibLyricsProvider.lyrics(for: track)
+                var resolved: ParsedLyrics?
+                if let cached = lyricsCache[track.id] {
+                    resolved = cached
+                } else {
+                    resolved = await AudioScanner.loadLyrics(for: track, documentsURL: docsURL)
+                    if resolved == nil, track.onlineProvider == .youTube, let videoID = track.onlineID {
+                        resolved = try? await YouTubeMusicProvider.lyrics(videoID: videoID)
+                    }
+                    if resolved == nil {
+                        resolved = await LRCLibLyricsProvider.lyrics(for: track)
+                    }
+                    lyricsCache[track.id] = resolved
                 }
                 lyrics = resolved
             }

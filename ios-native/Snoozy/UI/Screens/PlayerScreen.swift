@@ -581,14 +581,12 @@ public struct PlayerScreen: View {
             lyricsSyncOffsetControls(for: track, offset: offset)
 
             if let lyrics = playback.activeLyrics, !lyrics.lines.isEmpty {
-                TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.25)) { _ in
-                    let activeIdx = LyricsEngine.activeLineIndex(
-                        lyrics: lyrics,
-                        positionSeconds: playback.positionSeconds,
-                        offsetSeconds: offset
-                    )
-                    lyricsScrollContent(lyrics: lyrics, activeIdx: activeIdx, offset: offset)
-                }
+                SyncedLyricsListView(
+                    lyrics: lyrics,
+                    playback: playback,
+                    offset: offset,
+                    accent: theme.accent
+                )
             } else {
                 emptyLyricsView
             }
@@ -652,71 +650,16 @@ public struct PlayerScreen: View {
         }
     }
 
-    private func lyricsScrollContent(lyrics: ParsedLyrics, activeIdx: Int?, offset: Double) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(lyrics.lines) { line in
-                        lyricsLineButton(
-                            line: line,
-                            isCurrent: activeIdx == line.id,
-                            isSynchronized: lyrics.isSynced,
-                            offset: offset
-                        )
-                    }
-                }
-                .padding(.vertical, 24)
-            }
-            .onChange(of: activeIdx) { _, newIdx in
-                if let newIdx {
-                    withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
-                        proxy.scrollTo(newIdx, anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
-    private func lyricsLineButton(
-        line: LyricLine,
-        isCurrent: Bool,
-        isSynchronized: Bool,
-        offset: Double
-    ) -> some View {
-        let fontSize: CGFloat = isCurrent ? 25.0 : 20.0
-        let textColor: Color = isCurrent ? .white : Color.white.opacity(0.38)
-        let blurRadius: CGFloat = (isCurrent || !isSynchronized) ? 0.0 : 0.4
-        let scale: CGFloat = isCurrent ? 1.0 : 0.96
-
-        return Button {
-            if let t = line.timeSeconds {
-                playback.seek(to: max(0.0, t + offset))
-            }
-        } label: {
-            Text(line.text)
-                .font(SnoozyTypography.display(fontSize))
-                .foregroundStyle(textColor)
-                .blur(radius: blurRadius)
-                .scaleEffect(scale, anchor: .leading)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isCurrent)
-        }
-        .buttonStyle(.plain)
-        .id(line.id)
-    }
-
     private var emptyLyricsView: some View {
         VStack(spacing: 10) {
             Spacer()
             Image(systemName: "quote.bubble")
                 .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.45))
-            Text("No Local Lyrics Available")
+            Text("No Lyrics Available")
                 .font(SnoozyTypography.headline(17))
                 .foregroundStyle(.white)
-            Text("Place a matching .lrc file next to this song in On My iPhone > Snoozy or embed USLT/SYLT tags.")
+            Text("No lyrics were found for this song in YouTube Music, LRCLIB, or local files. A matching .lrc file placed next to a local song will be used automatically.")
                 .font(SnoozyTypography.footnote(13))
                 .foregroundStyle(Color.white.opacity(0.66))
                 .multilineTextAlignment(.center)
@@ -1182,6 +1125,156 @@ public struct PlayerScreen: View {
                 action: onClose
             )
         }
+    }
+}
+
+/// Synced lyrics list. Line styling lives in per-line leaf views driven by
+/// the playback timeline, so a position tick does not rebuild the whole
+/// list. Auto-scroll suspends while the user is dragging or decelerating,
+/// plus a short grace period after they let go.
+private struct SyncedLyricsListView: View {
+    let lyrics: ParsedLyrics
+    let playback: PlaybackController
+    let offset: Double
+    let accent: Color
+
+    @State private var isUserInteracting: Bool = false
+    @State private var suppressAutoScrollUntil: Date = .distantPast
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
+                        SyncedLyricLineView(
+                            line: line,
+                            nextLineStart: index + 1 < lyrics.lines.count
+                                ? lyrics.lines[index + 1].timeSeconds
+                                : nil,
+                            isSynced: lyrics.isSynced,
+                            offset: offset,
+                            accent: accent,
+                            playback: playback
+                        )
+                    }
+                }
+                .padding(.vertical, 24)
+            }
+            .onScrollPhaseChanged { _, phase in
+                if phase == .interacting || phase == .decelerating {
+                    isUserInteracting = true
+                } else if phase == .idle {
+                    isUserInteracting = false
+                    suppressAutoScrollUntil = Date().addingTimeInterval(2.5)
+                }
+            }
+            .background(
+                TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.2)) { _ in
+                    Color.clear
+                        .onChange(of: LyricsEngine.activeLineIndex(
+                            lyrics: lyrics,
+                            positionSeconds: playback.positionSeconds,
+                            offsetSeconds: offset
+                        )) { _, newIdx in
+                            guard let newIdx,
+                                  lyrics.lines.indices.contains(newIdx),
+                                  !isUserInteracting,
+                                  Date() >= suppressAutoScrollUntil
+                            else { return }
+                            withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
+                                proxy.scrollTo(lyrics.lines[newIdx].id, anchor: .center)
+                            }
+                        }
+                }
+            )
+            .task(id: lyrics) {
+                if let idx = LyricsEngine.activeLineIndex(
+                    lyrics: lyrics,
+                    positionSeconds: playback.positionSeconds,
+                    offsetSeconds: offset
+                ), lyrics.lines.indices.contains(idx) {
+                    proxy.scrollTo(lyrics.lines[idx].id, anchor: .center)
+                }
+            }
+        }
+    }
+}
+
+/// One lyric line. Reads the authoritative playback position from the
+/// controller on a short timeline leaf so only this row re-renders.
+/// Word highlighting appears only when the source carries word timestamps.
+private struct SyncedLyricLineView: View {
+    let line: LyricLine
+    let nextLineStart: Double?
+    let isSynced: Bool
+    let offset: Double
+    let accent: Color
+    let playback: PlaybackController
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.15)) { _ in
+            let effective = max(0.0, playback.positionSeconds - offset)
+            let isCurrent = isSynchronizedActive(effective: effective)
+            let isPast = isSynced
+                && nextLineStart != nil
+                && effective + 0.08 >= (nextLineStart ?? 0)
+
+            Button {
+                if let t = line.timeSeconds {
+                    playback.seek(to: max(0.0, t + offset))
+                }
+            } label: {
+                Group {
+                    if isCurrent, !line.words.isEmpty {
+                        Text(attributedWords(effective: effective))
+                            .font(SnoozyTypography.display(25.0))
+                    } else {
+                        Text(line.text)
+                            .font(SnoozyTypography.display(isCurrent ? 25.0 : 20.0))
+                            .foregroundStyle(textColor(isCurrent: isCurrent, isPast: isPast))
+                    }
+                }
+                .blur(radius: (!isCurrent && isSynced && !isPast) ? 0.4 : 0.0)
+                .scaleEffect(isCurrent ? 1.0 : 0.96, anchor: .leading)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+                .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isCurrent)
+            }
+            .buttonStyle(.plain)
+        }
+        .id(line.id)
+    }
+
+    private func isSynchronizedActive(effective: Double) -> Bool {
+        guard isSynced, let start = line.timeSeconds else { return false }
+        guard effective + 0.08 >= start else { return false }
+        if let nextLineStart {
+            return effective + 0.08 < nextLineStart
+        }
+        return true
+    }
+
+    private func textColor(isCurrent: Bool, isPast: Bool) -> Color {
+        if isCurrent { return .white }
+        if !isSynced { return .white.opacity(0.62) }
+        return isPast ? .white.opacity(0.55) : .white.opacity(0.38)
+    }
+
+    private func attributedWords(effective: Double) -> AttributedString {
+        let activeWord = LyricsEngine.activeWordIndex(words: line.words, positionSeconds: effective)
+        var result = AttributedString()
+        for (idx, word) in line.words.enumerated() {
+            var chunk = AttributedString(word.text)
+            if let activeWord {
+                chunk.foregroundColor = idx == activeWord ? accent : (idx < activeWord ? Color.white : Color.white.opacity(0.45))
+            } else {
+                chunk.foregroundColor = Color.white.opacity(0.45)
+            }
+            result.append(chunk)
+            result.append(AttributedString(" "))
+        }
+        return result
     }
 }
 

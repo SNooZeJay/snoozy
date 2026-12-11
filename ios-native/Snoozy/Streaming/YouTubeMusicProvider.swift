@@ -992,16 +992,20 @@ public enum YouTubeMusicProvider {
               !array.isEmpty
         else { return nil }
 
-        var lines: [LyricLine] = []
+        var entries: [(Double, String)] = []
         for element in array {
             guard let rawText = element["lyricLine"] as? String else { continue }
             let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             let cue = element["cueRange"] as? [String: Any]
             let startMs = intValue(cue?["startTimeMilliseconds"]) ?? 0
-            lines.append(LyricLine(id: lines.count, timeSeconds: Double(startMs) / 1000.0, text: text))
+            entries.append((Double(startMs) / 1000.0, text))
         }
-        guard !lines.isEmpty else { return nil }
+        guard !entries.isEmpty else { return nil }
+        entries.sort { $0.0 < $1.0 }
+        let lines = entries.enumerated().map { idx, entry in
+            LyricLine(id: idx, timeSeconds: entry.0, text: entry.1)
+        }
         return ParsedLyrics(lines: lines, isSynced: true, sourceLabel: "YouTube Music")
     }
 

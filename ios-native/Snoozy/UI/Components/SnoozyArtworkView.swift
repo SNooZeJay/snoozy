@@ -425,7 +425,7 @@ public struct SnoozyPlaylistCollageView: View {
         self.theme = theme
     }
 
-    public var body: some View {
+    private var shownPairs: [(path: String?, url: URL?)] {
         let count = max(artworkPaths.count, remoteArtworkURLs.count)
         var pairs: [(path: String?, url: URL?)] = []
         for index in 0..<count {
@@ -435,7 +435,11 @@ public struct SnoozyPlaylistCollageView: View {
                 pairs.append((path: path, url: url))
             }
         }
-        let shown = Array(pairs.prefix(4))
+        return Array(pairs.prefix(4))
+    }
+
+    public var body: some View {
+        let shown = shownPairs
 
         Group {
             if shown.count < 4 {

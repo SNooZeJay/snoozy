@@ -20,7 +20,9 @@ public enum LRCLibLyricsProvider {
             exact.append(URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))))
         }
         if let data = await fetch(path: "api/get", query: exact),
-           let parsed = parse(data) {
+           let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           !durationMismatch(record, track: track),
+           let parsed = parse(record) {
             return parsed
         }
 
@@ -29,14 +31,99 @@ public enum LRCLibLyricsProvider {
             URLQueryItem(name: "artist_name", value: artist)
         ]
         guard let data = await fetch(path: "api/search", query: search),
-              let results = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+              let results = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let best = bestMatch(in: results, for: track)
         else { return nil }
-        for result in results {
-            if let parsed = parse(result) {
-                return parsed
+        return parse(best)
+    }
+
+    /// Picks the strongest search candidate for this exact track version:
+    /// normalized title and artist must match, a known duration must be
+    /// within five seconds (live/remix lengths are rejected), and synced
+    /// lyrics win ties. Returns nil instead of guessing across versions.
+    static func bestMatch(in results: [[String: Any]], for track: Track) -> [String: Any]? {
+        let wantedTitle = normalized(track.title)
+        let wantedArtist = normalized(track.artist)
+        guard !wantedTitle.isEmpty else { return nil }
+
+        var bestScore = -1
+        var bestRecord: [String: Any]?
+        for record in results {
+            guard parse(record) != nil else { continue }
+            let name = normalized(record["trackName"] as? String ?? "")
+            guard !name.isEmpty, name == wantedTitle || name.contains(wantedTitle) || wantedTitle.contains(name)
+            else { continue }
+
+            let artist = normalized(record["artistName"] as? String ?? "")
+            var score = 10
+            if artist == wantedArtist {
+                score += 10
+            } else if artist.isEmpty || wantedArtist.isEmpty {
+                score += 0
+            } else if artist.contains(wantedArtist) || wantedArtist.contains(artist) {
+                score += 6
+            } else {
+                continue
+            }
+
+            if track.duration > 0, let duration = numericDuration(record) {
+                let diff = abs(duration - track.duration)
+                if diff <= 2 {
+                    score += 10
+                } else if diff <= 5 {
+                    score += 5
+                } else {
+                    continue
+                }
+            }
+
+            if let synced = record["syncedLyrics"] as? String, !synced.isEmpty {
+                score += 3
+            }
+
+            if score > bestScore {
+                bestScore = score
+                bestRecord = record
             }
         }
+        return bestRecord
+    }
+
+    /// True when the record's known duration cannot be this track version.
+    private static func durationMismatch(_ record: [String: Any], track: Track) -> Bool {
+        guard track.duration > 0, let duration = numericDuration(record) else { return false }
+        return abs(duration - track.duration) > 5
+    }
+
+    private static func numericDuration(_ record: [String: Any]) -> Double? {
+        if let number = record["duration"] as? NSNumber {
+            return number.doubleValue
+        }
+        if let string = record["duration"] as? String {
+            return Double(string)
+        }
         return nil
+    }
+
+    /// Lowercases, drops bracketed/parenthesized qualifiers and featured
+    /// artist tails, and strips punctuation so "Song (feat. X)" records
+    /// still match the plain track title.
+    static func normalized(_ raw: String) -> String {
+        var text = raw.lowercased()
+        text = text.replacingOccurrences(
+            of: #"\([^)]*\)|\[[^\]]*\]"#,
+            with: " ",
+            options: .regularExpression
+        )
+        for marker in [" feat.", " ft.", " featuring "] {
+            if let range = text.range(of: marker) {
+                text = String(text[..<range.lowerBound])
+                break
+            }
+        }
+        let allowed = CharacterSet.alphanumerics.union(.whitespaces)
+        text = text.components(separatedBy: allowed.inverted).joined(separator: " ")
+        return text.split(separator: " ").joined(separator: " ")
     }
 
     /// Internal for tests: turns one LRCLIB record into parsed lyrics.
