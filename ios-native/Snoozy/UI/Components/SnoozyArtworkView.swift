@@ -333,15 +333,15 @@ public struct SnoozyArtworkView: View {
                             .antialiased(true)
                             .scaledToFill()
                     case .empty:
-                        placeholder
+                        loadingPlaceholder
                     case .failure:
-                        placeholder
+                        staticPlaceholder
                     @unknown default:
-                        placeholder
+                        staticPlaceholder
                     }
                 }
             } else {
-                placeholder
+                staticPlaceholder
             }
         }
         .frame(width: size, height: size)
@@ -361,34 +361,36 @@ public struct SnoozyArtworkView: View {
         )
     }
 
-    @ViewBuilder
-    private var placeholder: some View {
-        if placeholderSymbol == "music.note" {
-            SnoozySkeletonArtwork(size: size ?? 48, cornerRadius: cornerRadius, theme: theme)
-        } else {
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.01, green: 0.04, blue: 0.08),
-                        Color(red: 0.04, green: 0.20, blue: 0.16),
-                        Color(red: 0.10, green: 0.42, blue: 0.32)
-                    ],
-                    startPoint: .bottomLeading,
-                    endPoint: .topTrailing
-                )
-                Image(systemName: placeholderSymbol)
-                    .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                theme.accentInk,
-                                theme.accent
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+    /// Shimmer only while a remote image is actually loading. Missing or
+    /// failed artwork stays static: an endless shimmer reads as "still
+    /// loading" forever.
+    private var loadingPlaceholder: some View {
+        SnoozySkeletonArtwork(size: size ?? 48, cornerRadius: cornerRadius, theme: theme)
+    }
+
+    private var staticPlaceholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.01, green: 0.04, blue: 0.08),
+                    Color(red: 0.04, green: 0.20, blue: 0.16),
+                    Color(red: 0.10, green: 0.42, blue: 0.32)
+                ],
+                startPoint: .bottomLeading,
+                endPoint: .topTrailing
+            )
+            Image(systemName: placeholderSymbol)
+                .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            theme.accentInk,
+                            theme.accent
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
-            }
+                )
         }
     }
 }

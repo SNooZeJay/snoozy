@@ -139,6 +139,14 @@ public final class StreamingService: ObservableObject {
     /// playback never downloads.
     public func downloadForOffline(_ track: Track) async {
         guard track.isRemote else { return }
+        guard !track.isLive else {
+            repository.bannerMessage = "Live streams cannot be downloaded."
+            return
+        }
+        guard track.onlineProvider == .youTube else {
+            repository.bannerMessage = "This provider does not support downloads yet."
+            return
+        }
         if cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) != nil {
             repository.recordDownloadedTrack(track)
             repository.bannerMessage = "\"\(track.title)\" is already downloaded."
@@ -154,7 +162,7 @@ public final class StreamingService: ObservableObject {
             _ = try await cache.localFile(for: url, identifier: track.onlineCacheKey)
             repository.recordDownloadedTrack(track)
             repository.bannerMessage = "Downloaded \"\(track.title)\" for offline playback."
-            refreshCacheSize()
+            forgetMissingDownloads()
         } catch {
             repository.bannerMessage = "Download failed: \(error.localizedDescription)"
             repository.logError(category: "StreamCache", message: error.localizedDescription, trackId: track.id)
@@ -193,6 +201,11 @@ public final class StreamingService: ObservableObject {
         do {
             try cache.clear()
             cacheSizeBytes = 0
+            // Files are gone, so the download registry and the green badges
+            // must not keep claiming those tracks are available offline.
+            for track in repository.downloadedRemoteTracks {
+                repository.forgetDownloadedTrack(track.id)
+            }
         } catch {
             repository.logError(category: "StreamCache", message: error.localizedDescription)
         }
@@ -201,6 +214,18 @@ public final class StreamingService: ObservableObject {
     public func applyCacheLimit() {
         let megabytes = max(64, repository.preferences.streamCacheLimitMB)
         cache.maxCacheBytes = Int64(megabytes) * 1024 * 1024
+        forgetMissingDownloads()
+    }
+
+    /// Pruning can delete an old download to make room for a new one. The
+    /// registry must follow the files, or badges claim offline copies that
+    /// are gone.
+    private func forgetMissingDownloads() {
+        for track in repository.downloadedRemoteTracks
+        where cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) == nil {
+            repository.forgetDownloadedTrack(track.id)
+        }
+        refreshCacheSize()
     }
 
     // MARK: - Availability

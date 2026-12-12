@@ -127,11 +127,17 @@ public final class StreamCache: @unchecked Sendable {
         }()
 
         defer {
-            lock.lock()
-            inFlight.removeValue(forKey: key)
-            lock.unlock()
+            finishInFlight(key)
         }
         return try await task.value
+    }
+
+    /// NSLock is unavailable from async contexts, so the cleanup lives in a
+    /// synchronous helper.
+    private func finishInFlight(_ key: String) {
+        lock.lock()
+        inFlight.removeValue(forKey: key)
+        lock.unlock()
     }
 
     /// Deletes the cached file for a provider identifier, if present.
