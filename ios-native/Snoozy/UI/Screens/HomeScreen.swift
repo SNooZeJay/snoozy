@@ -69,6 +69,7 @@ public struct HomeScreen: View {
             .padding(.top, 10)
             .padding(.bottom, layout.scrollBottomPadding(hasActiveTrack: playback.activeTrack != nil))
         }
+        .scrollBounceBehavior(.never)
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear recently played?", isPresented: $showClearRecentsAlert) {
             Button("Cancel", role: .cancel) {}
@@ -212,15 +213,6 @@ public struct HomeScreen: View {
                         action: onImportFolder
                     )
                 }
-            }
-
-            Button {
-                Task { await repository.createSampleSynthTrack() }
-            } label: {
-                Text("Generate Demo Synth Track (.WAV + Synced .LRC)")
-                    .font(SnoozyTypography.caption(12, bold: true))
-                    .foregroundStyle(theme.accent)
-                    .padding(.top, 4)
             }
         }
         .padding(24)

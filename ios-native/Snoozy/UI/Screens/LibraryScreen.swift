@@ -129,6 +129,7 @@ public struct LibraryScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
+        .scrollBounceBehavior(.never)
         .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Sort songs by", isPresented: $showSongSortDialog, titleVisibility: .visible) {
             ForEach(SongSort.allCases, id: \.self) { sort in

@@ -75,6 +75,7 @@ public struct EqualizerScreen: View {
                 .padding(16)
                 .padding(.bottom, 24)
             }
+            .scrollBounceBehavior(.never)
             .background(theme.background.ignoresSafeArea())
             .navigationTitle("Equalizer")
             .navigationBarTitleDisplayMode(.inline)

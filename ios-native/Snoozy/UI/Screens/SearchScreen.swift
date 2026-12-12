@@ -104,6 +104,7 @@ public struct SearchScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
+        .scrollBounceBehavior(.never)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: trimmedQuery) {
             await runOnlineSearch()
@@ -660,6 +661,16 @@ public struct SearchScreen: View {
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)
             }
+        } else if !streaming.anyProviderEnabled, trimmedQuery.count >= 2 {
+            // An empty online section must say why, not just vanish.
+            HStack(spacing: 8) {
+                Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                    .foregroundStyle(theme.inkMuted)
+                Text("Online streaming is off. Enable YouTube Music in Settings to search online.")
+                    .font(SnoozyTypography.footnote(13))
+                    .foregroundStyle(theme.inkMuted)
+            }
+            .padding(.horizontal, 4)
         }
     }
 

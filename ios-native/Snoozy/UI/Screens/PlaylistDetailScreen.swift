@@ -307,6 +307,7 @@ public struct PlaylistDetailScreen: View {
             .padding(.horizontal, layout.horizontalPadding)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
+        .scrollBounceBehavior(.never)
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
