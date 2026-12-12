@@ -86,8 +86,8 @@ final class StreamEQProcessor: @unchecked Sendable {
             // Interleaved or mono: stride comes from the buffer byte size.
             let buffer = buffers[0]
             guard let data = buffer.mData else { return }
-            let bytesPerFrame = max(1, buffer.mDataByteSize / UInt32(frameCount))
-            let stride = bytesPerFrame / MemoryLayout<Float>.size
+            let bytesPerFrame = max(UInt32(1), buffer.mDataByteSize / UInt32(frameCount))
+            let stride = Int(bytesPerFrame) / MemoryLayout<Float>.size
             guard stride >= 1 else { return }
             let samples = data.assumingMemoryBound(to: Float.self)
             processInterleaved(samples, frameCount: frameCount, stride: stride, channel: 0, coeffs: coeffs, preamp: preamp)
@@ -196,10 +196,9 @@ private func streamEQProcessor(from tap: MTAudioProcessingTap) -> StreamEQProces
 private func streamEQInit(
     tap: MTAudioProcessingTap,
     clientInfo: UnsafeMutableRawPointer?,
-    tapStorageOut: UnsafeMutableRawPointer?
+    tapStorageOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>
 ) {
-    guard let clientInfo else { return }
-    tapStorageOut?.assumingMemoryBound(to: UnsafeMutableRawPointer.self).pointee = clientInfo
+    tapStorageOut?.pointee = clientInfo
 }
 
 private func streamEQPrepare(
