@@ -37,6 +37,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var streamingPlayer: AVPlayer?
     private var currentStreamURL: URL?
     private let streamMeter = StreamBurstMeter()
+    private let streamEQProcessor = StreamEQProcessor()
     /// Set by the full-screen player while visible. Stream level bursts
     /// decode a second copy of the audio, so they only run on screen.
     public var isReactiveMeteringVisible: Bool = false
@@ -48,6 +49,9 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var automixTimer: Timer? = nil
     private var isAutomixTransitioning: Bool = false
     private var preloadedNextTrackId: String? = nil
+    private var automixPreResolvedURL: URL?
+    private var automixSecondaryPlayer: AVPlayer?
+    private var automixFadeGeneration = UUID()
     private var ticksSinceSave: Int = 0
     private var coldStartRestored: Bool = false
     private var interruptionState = PlaybackInterruptionState()
@@ -249,6 +253,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         streamResolveTask = nil
         remoteLoadID = UUID()
         isBuffering = false
+        cancelStreamAutomix()
         streamingPlayer?.pause()
         audioEngine.pause()
         isPlaying = false
@@ -289,6 +294,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     public func seek(to seconds: Double) {
+        cancelStreamAutomix()
         didHandleTrackFinish = false
         let clamped = max(0.0, min(seconds, max(durationSeconds, 0.0)))
         if let streamingPlayer {
@@ -489,6 +495,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         // resume audio.
         if isPlaying {
             streamingPlayer?.rate = Float(clamped)
+            automixSecondaryPlayer?.rate = Float(clamped)
         }
         persistSession()
         refreshAutomixPreparation()
@@ -504,6 +511,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     public func previewEqualizer(enabled: Bool, gainsDb: [Double], preampDb: Double) {
         audioEngine.applyEqualizer(enabled: enabled, gainsDb: gainsDb, preampDb: preampDb)
+        streamEQProcessor.update(enabled: enabled, gainsDb: gainsDb, preampDb: preampDb)
     }
 
     private func handleTrackFinished() {
@@ -664,40 +672,11 @@ public final class PlaybackController: NSObject, ObservableObject {
         streamingPlayer = player
         currentStreamURL = url
         player.volume = Float(volume)
+        applyStreamEQ(to: item)
         if seekTo > 0 {
             player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 600))
         }
-        streamingEndObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.streamingPlayer === player,
-                      self.activeTrack?.id == track.id
-                else { return }
-                self.handleTrackFinished()
-            }
-        }
-        streamingFailureObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemFailedToPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.streamingPlayer === player,
-                      self.activeTrack?.id == track.id
-                else { return }
-                self.stopStreamingPlayer()
-                self.isBuffering = false
-                self.isPlaying = false
-                let msg = "Unable to stream \"\(track.title)\" right now. Try again."
-                self.playbackError = msg
-                self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
-            }
-        }
+        observeStreamItem(item, track: track)
         isPlaying = false
         if autoPlay {
             activateAudioSession(for: track)
@@ -714,6 +693,50 @@ public final class PlaybackController: NSObject, ObservableObject {
         updateNowPlayingInfo()
     }
 
+    /// Attaches end/failure observers for the item actually playing. Also
+    /// used when an automix fade promotes the incoming player.
+    private func observeStreamItem(_ item: AVPlayerItem, track: Track) {
+        if let observer = streamingEndObserver {
+            NotificationCenter.default.removeObserver(observer)
+            streamingEndObserver = nil
+        }
+        if let observer = streamingFailureObserver {
+            NotificationCenter.default.removeObserver(observer)
+            streamingFailureObserver = nil
+        }
+        streamingEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.streamingPlayer?.currentItem === item,
+                      self.activeTrack?.id == track.id
+                else { return }
+                self.handleTrackFinished()
+            }
+        }
+        streamingFailureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.streamingPlayer?.currentItem === item,
+                      self.activeTrack?.id == track.id
+                else { return }
+                self.stopStreamingPlayer()
+                self.isBuffering = false
+                self.isPlaying = false
+                let msg = "Unable to stream \"\(track.title)\" right now. Try again."
+                self.playbackError = msg
+                self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
+            }
+        }
+    }
+
     private func stopStreamingPlayer() {
         if let observer = streamingEndObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -723,10 +746,53 @@ public final class PlaybackController: NSObject, ObservableObject {
             NotificationCenter.default.removeObserver(failureObserver)
             streamingFailureObserver = nil
         }
+        automixFadeGeneration = UUID()
+        automixSecondaryPlayer?.pause()
+        automixSecondaryPlayer = nil
+        isAutomixTransitioning = false
         streamingPlayer?.pause()
+        streamingPlayer?.currentItem?.audioMix = nil
         streamingPlayer = nil
         currentStreamURL = nil
         streamMeter.cancel()
+    }
+
+    /// Stops an in-flight stream crossfade and restores the outgoing
+    /// player's volume. Used when the user pauses or seeks mid-fade.
+    private func cancelStreamAutomix() {
+        guard automixSecondaryPlayer != nil else { return }
+        automixFadeGeneration = UUID()
+        automixSecondaryPlayer?.pause()
+        automixSecondaryPlayer = nil
+        isAutomixTransitioning = false
+        if let player = streamingPlayer {
+            player.volume = Float(volume)
+        }
+    }
+
+    /// Runs the shared EQ settings on a stream through an audio processing
+    /// tap. The processor checks the enabled flag per block, so the tap can
+    /// stay attached while EQ is off.
+    private func applyStreamEQ(to item: AVPlayerItem) {
+        let prefs = repository.preferences
+        streamEQProcessor.update(
+            enabled: prefs.equalizerEnabled,
+            gainsDb: prefs.equalizerBandGains,
+            preampDb: prefs.equalizerPreampDb
+        )
+        guard let tap = streamEQProcessor.makeTap() else { return }
+        Task { [weak self] in
+            guard let self,
+                  self.streamingPlayer?.currentItem === item,
+                  let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
+                  self.streamingPlayer?.currentItem === item
+            else { return }
+            let parameters = AVMutableAudioMixInputParameters(track: track)
+            parameters.audioTapProcessor = tap
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [parameters]
+            item.audioMix = mix
+        }
     }
 
     /// Runs provider extraction off the main actor behind a timeout, so a
@@ -970,6 +1036,11 @@ public final class PlaybackController: NSObject, ObservableObject {
                     gainsDb: prefs.equalizerBandGains,
                     preampDb: prefs.equalizerPreampDb
                 )
+                self.streamEQProcessor.update(
+                    enabled: prefs.equalizerEnabled,
+                    gainsDb: prefs.equalizerBandGains,
+                    preampDb: prefs.equalizerPreampDb
+                )
                 self.refreshAutomixPreparation()
             }
             .store(in: &cancellables)
@@ -1018,9 +1089,6 @@ public final class PlaybackController: NSObject, ObservableObject {
         automixTimer = nil
 
         guard isPlaying,
-              // The file crossfade graph cannot fade a streamed current
-              // track; hard-cutting via the queue is safer than overlapping.
-              streamingPlayer == nil,
               !isAutomixTransitioning,
               let plan = currentAutomixPlan,
               queueTracks.indices.contains(plan.nextIndex)
@@ -1033,6 +1101,27 @@ public final class PlaybackController: NSObject, ObservableObject {
         }
 
         let nextTrack = queueTracks[plan.nextIndex]
+        if streamingPlayer != nil {
+            // Streamed current track: pre-resolve the next URL (never its
+            // audio) so the fade can start on time. Local next tracks use
+            // their file URL directly.
+            if preloadedNextTrackId != nextTrack.id {
+                preloadedNextTrackId = nextTrack.id
+                automixPreResolvedURL = resolvedLocalURL(for: nextTrack)
+                if automixPreResolvedURL == nil, nextTrack.onlineProvider == .youTube {
+                    let trackID = nextTrack.id
+                    Task { [weak self] in
+                        guard let self,
+                              let url = try? await self.resolveStreamURL(for: nextTrack),
+                              self.preloadedNextTrackId == trackID
+                        else { return }
+                        self.automixPreResolvedURL = url
+                    }
+                }
+            }
+            armAutomixTrigger(plan: plan)
+            return
+        }
         if preloadedNextTrackId != nextTrack.id || !audioEngine.hasPreparedNextTrack {
             guard let url = resolvedLocalURL(for: nextTrack),
                   (try? audioEngine.preloadNext(url: url)) != nil
@@ -1076,8 +1165,8 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     private func performAutomix(plan: AutomixPlan) {
         guard queueTracks.indices.contains(plan.nextIndex) else { return }
-        guard streamingPlayer == nil else {
-            jumpToQueueIndex(plan.nextIndex, autoPlay: true)
+        if let currentPlayer = streamingPlayer {
+            performStreamAutomix(plan: plan, currentPlayer: currentPlayer)
             return
         }
         let nextTrack = queueTracks[plan.nextIndex]
@@ -1125,6 +1214,94 @@ public final class PlaybackController: NSObject, ObservableObject {
         loadAuxiliaryTrackData(for: nextTrack)
         persistSession()
         updateNowPlayingInfo()
+    }
+
+    /// Crossfades from a streamed track into the next queue item on a second
+    /// AVPlayer with scheduled volume ramps. The incoming player is promoted
+    /// to `streamingPlayer` when the fade completes; pausing, seeking, or
+    /// skipping mid-fade cancels back to the outgoing track.
+    private func performStreamAutomix(plan: AutomixPlan, currentPlayer: AVPlayer) {
+        let nextTrack = queueTracks[plan.nextIndex]
+        let nextURL = automixPreResolvedURL ?? resolvedLocalURL(for: nextTrack)
+        guard let nextURL else {
+            jumpToQueueIndex(plan.nextIndex, autoPlay: true)
+            return
+        }
+
+        automixTimer?.invalidate()
+        automixTimer = nil
+        let generation = UUID()
+        automixFadeGeneration = generation
+        isAutomixTransitioning = true
+
+        let fadeSeconds = max(0.05, plan.overlapSeconds / max(0.5, playbackRate))
+        let fade = CMTime(seconds: fadeSeconds, preferredTimescale: 600)
+        let incoming = AVPlayer(url: nextURL)
+        automixSecondaryPlayer = incoming
+        incoming.volume = 0
+        incoming.play()
+        incoming.rate = Float(playbackRate)
+
+        let outgoingStart = currentPlayer.currentTime()
+        currentPlayer.setVolume(Float(volume), atTime: outgoingStart)
+        currentPlayer.setVolume(0, atTime: outgoingStart + fade)
+        let incomingStart = incoming.currentTime()
+        incoming.setVolume(0, atTime: incomingStart)
+        incoming.setVolume(Float(volume), atTime: incomingStart + fade)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + fadeSeconds + 0.15) { [weak self] in
+            guard let self,
+                  self.automixFadeGeneration == generation,
+                  self.isAutomixTransitioning,
+                  self.streamingPlayer === currentPlayer
+            else { return }
+            self.finishStreamAutomix(
+                plan: plan,
+                outgoing: currentPlayer,
+                incoming: incoming,
+                nextTrack: nextTrack,
+                nextURL: nextURL
+            )
+        }
+    }
+
+    private func finishStreamAutomix(
+        plan: AutomixPlan,
+        outgoing: AVPlayer,
+        incoming: AVPlayer,
+        nextTrack: Track,
+        nextURL: URL
+    ) {
+        automixSecondaryPlayer = nil
+        isAutomixTransitioning = false
+        automixPreResolvedURL = nil
+        preloadedNextTrackId = nil
+
+        outgoing.pause()
+        outgoing.currentItem?.audioMix = nil
+        streamingPlayer = incoming
+        currentStreamURL = nextURL
+        incoming.volume = Float(volume)
+        didHandleTrackFinish = false
+        if let item = incoming.currentItem {
+            observeStreamItem(item, track: nextTrack)
+            applyStreamEQ(to: item)
+        }
+
+        finishActiveListeningSession()
+        flushCurrentPlayHistoryIfQualified()
+
+        queueIndex = plan.nextIndex
+        activeTrack = nextTrack
+        positionSeconds = 0.0
+        durationSeconds = nextTrack.duration
+        listeningTracker.start(atMs: 0)
+        sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        repository.recordRecent(nextTrack)
+        loadAuxiliaryTrackData(for: nextTrack)
+        persistSession()
+        updateNowPlayingInfo()
+        refreshAutomixPreparation()
     }
 
     private func flushCurrentPlayHistoryIfQualified() {
