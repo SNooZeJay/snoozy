@@ -294,7 +294,8 @@ final class SabrDownloader {
                 try Task.checkCancellation()
                 let body = buildRequestBody()
                 var components = URLComponents(url: streamingURL, resolvingAgainstBaseURL: false)
-                components?.queryItems = (components?.queryItems ?? []) + [URLQueryItem(name: "rn", value: String(requestNumber))]
+                let existingItems = components?.queryItems ?? []
+                components?.queryItems = existingItems + [URLQueryItem(name: "rn", value: String(requestNumber))]
                 guard let requestURL = components?.url else {
                     throw SabrDownloadError.invalidResponse("Invalid SABR streaming URL.")
                 }
