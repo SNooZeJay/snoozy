@@ -39,7 +39,7 @@ Snoozy is a local-first music player for iPhone. It scans audio files stored in 
 
 ## Content
 
-Local audio files in the app Documents folder: `.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.alac`, `.aiff`, `.aif`, `.caf`, and `.mp4`. Sidecar `.lrc` lyrics and folder cover images are supported. A synthesized demo track is offered only when the library is empty.
+Local audio files in the app Documents folder: `.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.alac`, `.aiff`, `.aif`, `.caf`, and `.mp4`. Sidecar `.lrc` lyrics and folder cover images are supported.
 
 ## Brand commitments
 

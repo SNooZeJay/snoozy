@@ -78,5 +78,3 @@ Snoozy supports `.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.alac`, `.aiff`, `.aif
 2. Select individual audio tracks or an entire music folder from anywhere in the iPhone Files picker (such as Downloads, iCloud Drive, or an external USB drive).
 3. Snoozy copies the tracks into its offline `Documents/` storage and indexes their embedded tags, artwork, and `.lrc` files immediately.
 
-### Method C: Instant Built-In Synth Demo Track
-- If your library is empty when you first open Snoozy, tap **Generate Demo Synth Track (.WAV + Synced .LRC)** on the Home card to synthesize an offline stereo ambient chord pad (`Snoozy Liquid Glass Demo.wav`) with synced `.lrc` lyrics so you can test the Liquid Glass player, Lock Screen controls, and lyrics syncing immediately.

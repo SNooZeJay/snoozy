@@ -113,7 +113,9 @@ public struct TrackActionsSheetView: View {
                                 onEditMetadata()
                             }
                         }
-                        if onDeleteTrack != nil {
+                        // Remote tracks have no local library file to delete;
+                        // downloads are removed from Library > Downloads.
+                        if onDeleteTrack != nil, !track.isRemote {
                             sheetActionRow(icon: "trash", title: "Delete from Library", isDestructive: true) {
                                 showDeleteConfirm = true
                             }

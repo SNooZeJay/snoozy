@@ -43,7 +43,6 @@ public struct SnoozyApp: App {
         WindowGroup {
             RootScaffoldView(repository: repository, playback: playback, streaming: streaming)
                 .task {
-                    await repository.seedShowcaseLibraryIfNeeded()
                     await repository.scanLibrary()
                     foregroundScanThrottle.recordScan(at: .now)
                     playback.restoreColdStartIfNeeded()
