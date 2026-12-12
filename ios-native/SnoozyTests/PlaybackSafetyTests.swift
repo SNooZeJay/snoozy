@@ -79,4 +79,29 @@ final class PlaybackSafetyTests: XCTestCase {
         let value = try await StreamResolutionTimeout.run(after: .seconds(5)) { 42 }
         XCTAssertEqual(value, 42)
     }
+
+    /// The real resolver wraps an unstructured task that ignores
+    /// cancellation. The deadline must still return instead of waiting for
+    /// that work, which was the cause of playback buffering forever.
+    func testStreamResolutionTimeoutDoesNotWaitForCancellationIgnoringWork() async {
+        let started = Date()
+        do {
+            _ = try await StreamResolutionTimeout.run(after: .milliseconds(150)) {
+                await Task.detached {
+                    try? await Task.sleep(for: .seconds(5))
+                }.value
+                return 1
+            }
+            XCTFail("Expected a stream resolution timeout")
+        } catch let error as StreamingError {
+            XCTAssertEqual(error, .streamResolutionTimedOut)
+        } catch {
+            XCTFail("Expected StreamingError, got \(error)")
+        }
+        XCTAssertLessThan(
+            Date().timeIntervalSince(started),
+            2.0,
+            "The deadline waited for work that ignores cancellation"
+        )
+    }
 }

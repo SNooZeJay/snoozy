@@ -1379,11 +1379,18 @@ public enum YouTubeMusicProvider {
     }
 
     public static func streamURL(videoID: String, quality: StreamQualityPreference = .high) async throws -> URL {
+        try Task.checkCancellation()
         var credentials = await VisitorSession.shared.credentials()
+        try Task.checkCancellation()
         var failureReason = "No direct audio formats were returned."
         for attempt in 0..<2 {
+            try Task.checkCancellation()
             var sawStreamingDataWithoutURL = false
             for client in PlaybackClient.allCases {
+                // Cancelling playback must stop the remaining client
+                // attempts instead of treating cancellation as a failure
+                // and continuing through the list.
+                try Task.checkCancellation()
                 do {
                     let response = try await playerResponse(
                         videoID: videoID,
@@ -1408,7 +1415,9 @@ public enum YouTubeMusicProvider {
             // visitor session went stale. Refresh it once and retry.
             if attempt == 0, isBotGateFailure(failureReason) {
                 await VisitorSession.shared.invalidate()
+                try Task.checkCancellation()
                 credentials = await VisitorSession.shared.credentials()
+                try Task.checkCancellation()
                 continue
             }
             if sawStreamingDataWithoutURL {
@@ -1519,7 +1528,11 @@ public enum YouTubeMusicProvider {
                 return (cached.visitor, cached.cookie)
             }
             let fresh = await YouTubeMusicProvider.fetchCredentials()
-            cached = (fresh.visitor, fresh.cookie, Date())
+            // A failed bootstrap must not be cached for the full lifetime,
+            // or a transient network error blocks streaming for 30 minutes.
+            if !fresh.visitor.isEmpty || !fresh.cookie.isEmpty {
+                cached = (fresh.visitor, fresh.cookie, Date())
+            }
             return fresh
         }
 

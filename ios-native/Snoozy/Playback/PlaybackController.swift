@@ -33,6 +33,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// metadata only; the payload URL is fetched the moment playback starts.
     private let streamResolver: (@Sendable (Track) async throws -> URL)?
     private var remoteLoadID = UUID()
+    private var streamResolveTask: Task<Void, Never>?
     private var streamingPlayer: AVPlayer?
     private var streamingEndObserver: NSObjectProtocol?
     private var streamingFailureObserver: NSObjectProtocol?
@@ -97,7 +98,10 @@ public final class PlaybackController: NSObject, ObservableObject {
         guard !tracks.isEmpty else { return }
         coldStartRestored = true
 
-        let byId = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        let byId = Dictionary(
+            tracks.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let saved = repository.store.load().playbackSession
         guard let resolved = PlaybackQueueOps.resolvePlaybackSession(session: saved, tracksById: byId) else {
             return
@@ -182,7 +186,10 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     public func togglePlayback() {
         triggerHaptic(.light)
-        if isBuffering { return }
+        // Buffering still counts as playing intent, so pause must work while
+        // the stream URL is being resolved. Only a tap that tries to start
+        // something new waits for the buffering state to clear.
+        if isBuffering && !isPlaying { return }
         if isPlaying {
             pause()
             return
@@ -232,6 +239,11 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     public func pause() {
+        // A pending extraction must not start audio after the user pauses.
+        streamResolveTask?.cancel()
+        streamResolveTask = nil
+        remoteLoadID = UUID()
+        isBuffering = false
         streamingPlayer?.pause()
         audioEngine.pause()
         isPlaying = false
@@ -407,6 +419,8 @@ public final class PlaybackController: NSObject, ObservableObject {
         preloadedNextTrackId = nil
         isBuffering = false
         remoteLoadID = UUID()
+        streamResolveTask?.cancel()
+        streamResolveTask = nil
         audioEngine.stop()
         stopStreamingPlayer()
         activeTrack = nil
@@ -443,7 +457,10 @@ public final class PlaybackController: NSObject, ObservableObject {
             queueTracks = [active] + others
             queueIndex = 0
         } else {
-            let validById = Dictionary(uniqueKeysWithValues: queueTracks.map { ($0.id, $0) })
+            let validById = Dictionary(
+                queueTracks.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             var restored = originalQueueTracks.compactMap { validById[$0.id] }
             for extra in queueTracks where !restored.contains(where: { $0.id == extra.id }) {
                 restored.append(extra)
@@ -462,7 +479,12 @@ public final class PlaybackController: NSObject, ObservableObject {
         let clamped = PlaybackQueueOps.clampPlaybackSpeed(speed)
         playbackRate = clamped
         audioEngine.setRate(clamped)
-        streamingPlayer?.rate = Float(clamped)
+        // Setting AVPlayer.rate starts playback. Only retime a stream that is
+        // already meant to be playing, or changing speed while paused would
+        // resume audio.
+        if isPlaying {
+            streamingPlayer?.rate = Float(clamped)
+        }
         persistSession()
         refreshAutomixPreparation()
         updateNowPlayingInfo()
@@ -499,6 +521,9 @@ public final class PlaybackController: NSObject, ObservableObject {
                 isPlaying = false
                 positionSeconds = 0.0
                 try? audioEngine.seek(to: 0.0)
+                // Rewind the stream player too; an AVPlayer left at the end
+                // ignores play() until it is seeked.
+                streamingPlayer?.seek(to: .zero)
                 stopProgressTimer()
                 finishActiveListeningSession()
                 persistSession()
@@ -533,6 +558,8 @@ public final class PlaybackController: NSObject, ObservableObject {
         preloadedNextTrackId = nil
         audioLevels = .zero
         remoteLoadID = UUID()
+        streamResolveTask?.cancel()
+        streamResolveTask = nil
         stopStreamingPlayer()
         streamingStallSeconds = 0
         didStallRestart = false
@@ -565,6 +592,7 @@ public final class PlaybackController: NSObject, ObservableObject {
             playbackError = "Streaming is not configured in this build."
             isPlaying = false
             isBuffering = false
+            updateNowPlayingInfo()
             return
         }
 
@@ -583,10 +611,15 @@ public final class PlaybackController: NSObject, ObservableObject {
             return
         }
 
+        // Play is an intent: keep the transport in the playing state while
+        // the URL resolves, instead of dropping back to Play during every
+        // buffering pass. `pause()` invalidates the load.
+        isPlaying = autoPlay
         isBuffering = true
         let loadID = UUID()
         remoteLoadID = loadID
-        Task { [weak self] in
+        updateNowPlayingInfo()
+        streamResolveTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let remoteURL = try await self.resolveStreamURL(for: track)
@@ -594,16 +627,19 @@ public final class PlaybackController: NSObject, ObservableObject {
                     guard self.remoteLoadID == loadID,
                           self.activeTrack?.id == track.id
                     else { return }
+                    self.streamResolveTask = nil
                     self.startStreamingPlayback(url: remoteURL, track: track, seekTo: seconds, autoPlay: autoPlay)
                 }
             } catch {
                 await MainActor.run {
                     guard self.remoteLoadID == loadID else { return }
+                    self.streamResolveTask = nil
                     self.isBuffering = false
                     self.isPlaying = false
                     let msg = "Unable to stream \"\(track.title)\": \(error.localizedDescription)"
                     self.playbackError = msg
                     self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
+                    self.updateNowPlayingInfo()
                 }
             }
         }
@@ -658,6 +694,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         }
         isPlaying = false
         if autoPlay {
+            activateAudioSession(for: track)
             player.play()
             player.rate = Float(playbackRate)
             isBuffering = true
@@ -687,14 +724,17 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// Runs provider extraction off the main actor behind a timeout, so a
     /// stuck extraction cannot freeze the UI or buffer forever.
     private func resolveStreamURL(for track: Track) async throws -> URL {
-        if let direct = track.streamURL {
+        // Providers that resolve on demand must re-resolve. A persisted
+        // snapshot URL expires, so trusting it strands favorites and recents.
+        if track.onlineProvider?.resolvesStreamsOnDemand != true,
+           let direct = track.streamURL {
             return direct
         }
         guard let resolver = streamResolver else {
             throw StreamingError.notConfigured("This track needs a stream resolver.")
         }
         return try await StreamResolutionTimeout.run(after: .seconds(45)) {
-            try await Task.detached { try await resolver(track) }.value
+            try await resolver(track)
         }
     }
 
@@ -1087,6 +1127,23 @@ public final class PlaybackController: NSObject, ObservableObject {
         }
     }
 
+    /// Streamed playback bypasses `startPlayer`, so it must activate the
+    /// session itself or silent mode, Lock Screen, and background audio can
+    /// behave differently from local playback.
+    private func activateAudioSession(for track: Track) {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+        } catch {
+            repository.logError(
+                category: "AudioSession",
+                message: error.localizedDescription,
+                trackId: track.id
+            )
+        }
+    }
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = true
@@ -1421,7 +1478,10 @@ public final class PlaybackController: NSObject, ObservableObject {
                     self.restoreColdStartIfNeeded()
                     return
                 }
-                let byId = Dictionary(uniqueKeysWithValues: updatedTracks.map { ($0.id, $0) })
+                let byId = Dictionary(
+                    updatedTracks.map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 // Remote queue items are not part of the scanned library; keep
                 // them while pruning local entries that no longer exist.
                 self.originalQueueTracks = self.originalQueueTracks.filter { $0.isRemote || byId[$0.id] != nil }
@@ -1481,22 +1541,85 @@ public final class PlaybackController: NSObject, ObservableObject {
 /// Races work against a deadline. The first finisher wins and the loser is
 /// cancelled, so a stuck stream extraction surfaces an error instead of
 /// buffering forever.
+///
+/// A structured task group cannot enforce this deadline by itself: leaving a
+/// group waits for its children, so a resolver that ignores cancellation
+/// would hold the timeout open. This resumes the caller exactly once and
+/// cancels the losing task.
 enum StreamResolutionTimeout {
     static func run<T: Sendable>(
         after duration: Duration,
         work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await work() }
-            group.addTask {
-                try await Task.sleep(for: duration)
-                throw StreamingError.streamResolutionTimedOut
+        let race = Race<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.attach(continuation)
+                let workTask = Task {
+                    do {
+                        race.finish(.success(try await work()))
+                    } catch {
+                        race.finish(.failure(error))
+                    }
+                }
+                let timeoutTask = Task {
+                    try? await Task.sleep(for: duration)
+                    race.finish(.failure(StreamingError.streamResolutionTimedOut))
+                }
+                race.setTasks(workTask, timeoutTask)
             }
-            guard let result = try await group.next() else {
-                throw StreamingError.streamResolutionTimedOut
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
+        }
+    }
+
+    private final class Race<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Error>?
+        private var isFinished = false
+        private var workTask: Task<Void, Never>?
+        private var timeoutTask: Task<Void, Never>?
+
+        func attach(_ continuation: CheckedContinuation<T, Error>) {
+            lock.lock()
+            if isFinished {
+                lock.unlock()
+                continuation.resume(throwing: CancellationError())
+                return
             }
-            group.cancelAll()
-            return result
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func setTasks(_ work: Task<Void, Never>, _ timeout: Task<Void, Never>) {
+            lock.lock()
+            workTask = work
+            timeoutTask = timeout
+            let finished = isFinished
+            lock.unlock()
+            if finished {
+                work.cancel()
+                timeout.cancel()
+            }
+        }
+
+        func finish(_ result: Result<T, Error>) {
+            lock.lock()
+            guard !isFinished else {
+                lock.unlock()
+                return
+            }
+            isFinished = true
+            let continuation = self.continuation
+            self.continuation = nil
+            let work = workTask
+            let timeout = timeoutTask
+            workTask = nil
+            timeoutTask = nil
+            lock.unlock()
+            work?.cancel()
+            timeout?.cancel()
+            continuation?.resume(with: result)
         }
     }
 }
