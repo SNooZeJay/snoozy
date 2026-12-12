@@ -52,6 +52,7 @@ public final class PlaybackController: NSObject, ObservableObject {
     private var automixPreResolvedURL: URL?
     private var automixSecondaryPlayer: AVPlayer?
     private var automixFadeGeneration = UUID()
+    private var automixFadeTimer: Timer?
     private var ticksSinceSave: Int = 0
     private var coldStartRestored: Bool = false
     private var interruptionState = PlaybackInterruptionState()
@@ -747,12 +748,20 @@ public final class PlaybackController: NSObject, ObservableObject {
             streamingFailureObserver = nil
         }
         automixFadeGeneration = UUID()
+        automixFadeTimer?.invalidate()
+        automixFadeTimer = nil
         automixSecondaryPlayer?.pause()
         automixSecondaryPlayer = nil
         isAutomixTransitioning = false
         streamingPlayer?.pause()
         streamingPlayer?.currentItem?.audioMix = nil
         streamingPlayer = nil
+        // SABR tracks play from an assembled temp file; drop it on stop so
+        // repeated plays do not accumulate copies in tmp.
+        if let url = currentStreamURL, url.isFileURL,
+           url.lastPathComponent.hasPrefix("sabr-") {
+            try? FileManager.default.removeItem(at: url)
+        }
         currentStreamURL = nil
         streamMeter.cancel()
     }
@@ -761,6 +770,8 @@ public final class PlaybackController: NSObject, ObservableObject {
     /// player's volume. Used when the user pauses or seeks mid-fade.
     private func cancelStreamAutomix() {
         guard automixSecondaryPlayer != nil else { return }
+        automixFadeTimer?.invalidate()
+        automixFadeTimer = nil
         automixFadeGeneration = UUID()
         automixSecondaryPlayer?.pause()
         automixSecondaryPlayer = nil
@@ -1235,34 +1246,46 @@ public final class PlaybackController: NSObject, ObservableObject {
         isAutomixTransitioning = true
 
         let fadeSeconds = max(0.05, plan.overlapSeconds / max(0.5, playbackRate))
-        let fade = CMTime(seconds: fadeSeconds, preferredTimescale: 600)
         let incoming = AVPlayer(url: nextURL)
         automixSecondaryPlayer = incoming
         incoming.volume = 0
         incoming.play()
         incoming.rate = Float(playbackRate)
+        currentPlayer.volume = Float(volume)
 
-        let outgoingStart = currentPlayer.currentTime()
-        currentPlayer.setVolume(Float(volume), atTime: outgoingStart)
-        currentPlayer.setVolume(0, atTime: outgoingStart + fade)
-        let incomingStart = incoming.currentTime()
-        incoming.setVolume(0, atTime: incomingStart)
-        incoming.setVolume(Float(volume), atTime: incomingStart + fade)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + fadeSeconds + 0.15) { [weak self] in
-            guard let self,
-                  self.automixFadeGeneration == generation,
-                  self.isAutomixTransitioning,
-                  self.streamingPlayer === currentPlayer
-            else { return }
-            self.finishStreamAutomix(
-                plan: plan,
-                outgoing: currentPlayer,
-                incoming: incoming,
-                nextTrack: nextTrack,
-                nextURL: nextURL
-            )
+        // Equal-power fade on a short timer: AVPlayer has no scheduled
+        // volume-ramp API in this SDK, and the plain volume property is
+        // exact at 40 Hz for a fade of a few seconds.
+        let fadeStartedAt = Date()
+        let targetVolume = Float(volume)
+        let timer = Timer(timeInterval: 1.0 / 40.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.automixFadeGeneration == generation,
+                      self.isAutomixTransitioning,
+                      self.streamingPlayer === currentPlayer,
+                      self.automixSecondaryPlayer === incoming
+                else { return }
+                let progress = min(1.0, Date().timeIntervalSince(fadeStartedAt) / fadeSeconds)
+                let outgoingGain = cos(progress * Double.pi / 2)
+                let incomingGain = sin(progress * Double.pi / 2)
+                currentPlayer.volume = targetVolume * Float(outgoingGain)
+                incoming.volume = targetVolume * Float(incomingGain)
+                if progress >= 1.0 {
+                    self.automixFadeTimer?.invalidate()
+                    self.automixFadeTimer = nil
+                    self.finishStreamAutomix(
+                        plan: plan,
+                        outgoing: currentPlayer,
+                        incoming: incoming,
+                        nextTrack: nextTrack,
+                        nextURL: nextURL
+                    )
+                }
+            }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        automixFadeTimer = timer
     }
 
     private func finishStreamAutomix(

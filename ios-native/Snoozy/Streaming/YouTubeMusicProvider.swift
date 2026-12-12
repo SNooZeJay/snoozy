@@ -1383,10 +1383,13 @@ public enum YouTubeMusicProvider {
         var credentials = await VisitorSession.shared.credentials()
         try Task.checkCancellation()
         var failureReason = "No direct audio formats were returned."
+        var sawSABRCandidate = false
         for attempt in 0..<2 {
             try Task.checkCancellation()
             var sawStreamingDataWithoutURL = false
-            for client in PlaybackClient.allCases {
+            // WEB is reserved for the SABR fallback below: it answers with
+            // ciphered formats, never usable direct URLs.
+            for client in [PlaybackClient.visionOS, .iOS, .android, .androidVR] {
                 // Cancelling playback must stop the remaining client
                 // attempts instead of treating cancellation as a failure
                 // and continuing through the list.
@@ -1406,6 +1409,7 @@ public enum YouTubeMusicProvider {
                     }
                     if response["streamingData"] != nil {
                         sawStreamingDataWithoutURL = true
+                        sawSABRCandidate = true
                     }
                 } catch {
                     failureReason = error.localizedDescription
@@ -1420,10 +1424,22 @@ public enum YouTubeMusicProvider {
                 try Task.checkCancellation()
                 continue
             }
-            if sawStreamingDataWithoutURL {
-                failureReason = "This video only offers SABR/PoToken-protected streams, which Snoozy cannot resolve yet."
-            }
             break
+        }
+        // SABR-only tracks carry no direct URL on any client. Assemble the
+        // track through the SABR fallback (PoToken + segment download);
+        // the result is a local temp file the player can stream from.
+        if sawSABRCandidate {
+            try Task.checkCancellation()
+            do {
+                return try await sabrFallbackURL(
+                    videoID: videoID,
+                    quality: quality,
+                    credentials: credentials
+                )
+            } catch {
+                failureReason = error.localizedDescription
+            }
         }
         throw StreamingError.provider("YouTube Music could not start this track. \(failureReason)")
     }
@@ -1439,15 +1455,15 @@ public enum YouTubeMusicProvider {
     /// The visionOS player still returns unsigned direct audio URLs. The web
     /// clients now answer with signature ciphers that need a JavaScript
     /// solver, the TV client is bot-gated, and the Android Music client is
-    /// rejected, so iOS, Android, and Android VR are the fallbacks. Full
-    /// BotGuard PoToken generation is not implemented: it requires running
-    /// YouTube's JS attestation challenge, which these clients do not need
-    /// while they keep returning signed direct URLs.
+    /// rejected, so iOS, Android, and Android VR are the fallbacks. Tracks
+    /// that only offer SABR streams fall back to the WEB client plus a
+    /// BotGuard PoToken (see PoTokenEngine) and the SABR downloader.
     private enum PlaybackClient: CaseIterable {
         case visionOS
         case iOS
         case android
         case androidVR
+        case web
 
         var name: String {
             switch self {
@@ -1455,6 +1471,7 @@ public enum YouTubeMusicProvider {
             case .iOS: return "IOS"
             case .android: return "ANDROID"
             case .androidVR: return "ANDROID_VR"
+            case .web: return "WEB"
             }
         }
 
@@ -1464,6 +1481,7 @@ public enum YouTubeMusicProvider {
             case .iOS: return "20.10.4"
             case .android: return "20.10.38"
             case .androidVR: return "1.65.10"
+            case .web: return "2.20260817.01.00"
             }
         }
 
@@ -1473,6 +1491,7 @@ public enum YouTubeMusicProvider {
             case .iOS: return 5
             case .android: return 3
             case .androidVR: return 28
+            case .web: return 1
             }
         }
 
@@ -1486,6 +1505,8 @@ public enum YouTubeMusicProvider {
                 return "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
             case .androidVR:
                 return "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; en_US; Quest 3) gzip"
+            case .web:
+                return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
             }
         }
 
@@ -1510,6 +1531,10 @@ public enum YouTubeMusicProvider {
                 client["osName"] = "Android"
                 client["osVersion"] = "12L"
                 client["androidSdkVersion"] = 31
+            case .web:
+                client["platform"] = "DESKTOP"
+                client["osName"] = "Macintosh"
+                client["osVersion"] = "10.15.7"
             }
             return client
         }
@@ -1651,6 +1676,123 @@ public enum YouTubeMusicProvider {
             return sorted.min { abs($0.bitrate - 96_000) < abs($1.bitrate - 96_000) }?.url
         case .high:
             return sorted.last?.url
+        }
+    }
+
+    /// Last-resort SABR path for tracks with no direct audio URL: fetch the
+    /// WEB response (streaming URL, ustreamer config, SABR formats), mint a
+    /// PoToken bound to the video, download the segments, and return the
+    /// assembled local file.
+    private static func sabrFallbackURL(
+        videoID: String,
+        quality: StreamQualityPreference,
+        credentials: (visitor: String, cookie: String)
+    ) async throws -> URL {
+        try Task.checkCancellation()
+        let response = try await playerResponse(
+            videoID: videoID,
+            client: .web,
+            credentials: credentials
+        )
+        if let reason = playabilityFailure(in: response) {
+            throw StreamingError.provider(reason)
+        }
+        guard let fields = sabrFields(in: response, quality: quality) else {
+            throw StreamingError.provider("YouTube Music could not start this track. This video only offers SABR/PoToken-protected streams, which could not be resolved.")
+        }
+        let (streamingURL, config, format) = fields
+        return try await SabrDownloader.download(
+            streamingURL: streamingURL,
+            ustreamerConfig: config,
+            format: format,
+            videoID: videoID,
+            clientVersion: PlaybackClient.web.version,
+            tokenProvider: {
+                await PoTokenEngine.shared.mintTokenData(videoID: videoID)
+            },
+            reload: {
+                let fresh = await VisitorSession.shared.credentials()
+                let reloaded = try await playerResponse(
+                    videoID: videoID,
+                    client: .web,
+                    credentials: fresh
+                )
+                guard let reloadedFields = sabrFields(in: reloaded, quality: quality) else {
+                    throw StreamingError.provider("SABR reload did not return a streaming URL.")
+                }
+                return (reloadedFields.streamingURL, reloadedFields.config)
+            }
+        )
+    }
+
+    private static func sabrFields(
+        in response: [String: Any],
+        quality: StreamQualityPreference
+    ) -> (streamingURL: URL, config: String, format: SabrFormat)? {
+        guard let streaming = response["streamingData"] as? [String: Any],
+              let rawURL = streaming["serverAbrStreamingUrl"] as? String,
+              !rawURL.isEmpty,
+              let streamingURL = URL(string: rawURL),
+              let format = sabrAudioFormat(in: response, quality: quality)
+        else { return nil }
+        var config = ""
+        if let playerConfig = response["playerConfig"] as? [String: Any],
+           let common = playerConfig["mediaCommonConfig"] as? [String: Any],
+           let requestConfig = common["mediaUstreamerRequestConfig"] as? [String: Any],
+           let ustreamer = requestConfig["videoPlaybackUstreamerConfig"] as? String {
+            config = ustreamer
+        }
+        return (streamingURL, config, format)
+    }
+
+    private static func sabrAudioFormat(
+        in response: [String: Any],
+        quality: StreamQualityPreference
+    ) -> SabrFormat? {
+        guard let streaming = response["streamingData"] as? [String: Any] else { return nil }
+        let adaptive = streaming["adaptiveFormats"] as? [[String: Any]] ?? []
+        var candidates: [(bitrate: Int, format: SabrFormat)] = []
+        for raw in adaptive {
+            guard let mime = raw["mimeType"] as? String,
+                  mime.hasPrefix("audio/mp4"),
+                  let itag = (raw["itag"] as? NSNumber)?.intValue
+            else { continue }
+            let lastModified: UInt64
+            if let string = raw["lastModified"] as? String {
+                lastModified = UInt64(string) ?? 0
+            } else if let number = raw["lastModified"] as? NSNumber {
+                lastModified = number.uint64Value
+            } else {
+                lastModified = 0
+            }
+            func boolValue(_ key: String) -> Bool {
+                (raw[key] as? NSNumber)?.boolValue ?? false
+            }
+            let audioTrack = raw["audioTrack"] as? [String: Any]
+            let format = SabrFormat(
+                itag: itag,
+                lastModified: lastModified,
+                xtags: raw["xtags"] as? String,
+                audioSampleRate: (raw["audioSampleRate"] as? NSNumber)?.intValue,
+                audioChannels: (raw["audioChannels"] as? NSNumber)?.intValue,
+                isDrc: boolValue("isDrc"),
+                hasVoiceBoost: boolValue("hasVb"),
+                audioTrackID: audioTrack?["id"] as? String,
+                codecEnum: 1
+            )
+            candidates.append(((raw["bitrate"] as? NSNumber)?.intValue ?? 0, format))
+        }
+        let nonDrc = candidates.filter { !$0.format.isDrc }
+        let pool = nonDrc.isEmpty ? candidates : nonDrc
+        guard !pool.isEmpty else { return nil }
+        let sorted = pool.sorted { $0.bitrate < $1.bitrate }
+        switch quality {
+        case .dataSaver:
+            return sorted.first?.format
+        case .balanced:
+            return sorted.min { abs($0.bitrate - 96_000) < abs($1.bitrate - 96_000) }?.format
+        case .high:
+            return sorted.last?.format
         }
     }
 }

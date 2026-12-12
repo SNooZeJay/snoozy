@@ -200,6 +200,19 @@ public final class StreamCache: @unchecked Sendable {
     // MARK: - Download
 
     private func download(_ remoteURL: URL, key: String) async throws -> URL {
+        // SABR resolution returns a local assembled file; copy it in
+        // instead of asking URLSession to download a file URL.
+        if remoteURL.isFileURL {
+            let ext = Self.sniffedExtension(of: remoteURL)
+                ?? (remoteURL.pathExtension.isEmpty ? "m4a" : remoteURL.pathExtension)
+            let destination = directory.appendingPathComponent("\(key).\(ext)")
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: remoteURL, to: destination)
+            prune(to: maxCacheBytes, keeping: destination)
+            return destination
+        }
         var request = URLRequest(url: remoteURL)
         request.timeoutInterval = 120
         request.setValue("Snoozy/3.5 (iOS)", forHTTPHeaderField: "User-Agent")
