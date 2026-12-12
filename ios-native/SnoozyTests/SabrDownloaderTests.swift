@@ -21,10 +21,11 @@ final class SabrDownloaderTests: XCTestCase {
 
     func testUMPParserTwoByteVarintLengths() {
         // Type 128 encodes as [0x80, 0x02]: (0 & 0x3F) | (2 << 6) = 128.
-        // Size 200 encodes as [0xC8, 0x03]: (0xC8 & 0x3F) | (3 << 6) = 200.
+        // Size 200 is in the 3-byte range (< 224): [0xC8, 0x06, 0x00] gives
+        // (0xC8 & 0x1F) | (6 << 5) | (0 << 13) = 8 + 192 = 200.
         var parser = UMPParser()
         let payload = Data(repeating: 7, count: 200)
-        let parts = parser.feed(Data([0x80, 0x02, 0xC8, 0x03]) + payload)
+        let parts = parser.feed(Data([0x80, 0x02, 0xC8, 0x06, 0x00]) + payload)
         XCTAssertEqual(parts.count, 1)
         XCTAssertEqual(parts.first?.id, 128)
         XCTAssertEqual(parts.first?.data.count, 200)
