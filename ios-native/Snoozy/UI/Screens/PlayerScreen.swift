@@ -135,6 +135,9 @@ public struct PlayerScreen: View {
                 }
             }
             .environment(\.snoozyLayout, layout)
+            // Stream level bursts only run while this screen is visible.
+            .onAppear { playback.isReactiveMeteringVisible = true }
+            .onDisappear { playback.isReactiveMeteringVisible = false }
         }
     }
 

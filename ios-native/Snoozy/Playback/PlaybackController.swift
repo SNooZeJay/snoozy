@@ -34,10 +34,15 @@ public final class PlaybackController: NSObject, ObservableObject {
     private let streamResolver: (@Sendable (Track) async throws -> URL)?
     private var remoteLoadID = UUID()
     private var streamResolveTask: Task<Void, Never>?
+    private var streamingPlayer: AVPlayer?
+    private var currentStreamURL: URL?
+    private let streamMeter = StreamBurstMeter()
+    /// Set by the full-screen player while visible. Stream level bursts
+    /// decode a second copy of the audio, so they only run on screen.
+    public var isReactiveMeteringVisible: Bool = false
     private var streamingEndObserver: NSObjectProtocol?
     private var streamingFailureObserver: NSObjectProtocol?
     private var streamingStallSeconds: Double = 0
-    private var streamingLastPositionSeconds: Double = 0
     private var didStallRestart: Bool = false
     private var progressTimer: Timer? = nil
     private var automixTimer: Timer? = nil
@@ -195,12 +200,12 @@ public final class PlaybackController: NSObject, ObservableObject {
             return
         }
 
-        if audioEngine.hasScheduledStream {
+        if let player = streamingPlayer {
             didHandleTrackFinish = false
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
-                try audioEngine.play()
-                audioEngine.setRate(playbackRate)
+                player.play()
+                player.rate = Float(playbackRate)
                 isPlaying = true
                 sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
                 startProgressTimer()
@@ -244,6 +249,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         streamResolveTask = nil
         remoteLoadID = UUID()
         isBuffering = false
+        streamingPlayer?.pause()
         audioEngine.pause()
         isPlaying = false
         audioLevels = .zero
@@ -285,10 +291,14 @@ public final class PlaybackController: NSObject, ObservableObject {
     public func seek(to seconds: Double) {
         didHandleTrackFinish = false
         let clamped = max(0.0, min(seconds, max(durationSeconds, 0.0)))
-        do {
-            try audioEngine.seek(to: clamped)
-        } catch {
-            repository.logError(category: "Playback", message: error.localizedDescription, trackId: activeTrack?.id)
+        if let streamingPlayer {
+            streamingPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        } else {
+            do {
+                try audioEngine.seek(to: clamped)
+            } catch {
+                repository.logError(category: "Playback", message: error.localizedDescription, trackId: activeTrack?.id)
+            }
         }
         positionSeconds = clamped
         listeningTracker.reposition(toMs: Int64(clamped * 1000.0))
@@ -473,9 +483,13 @@ public final class PlaybackController: NSObject, ObservableObject {
         triggerHaptic(.selection)
         let clamped = PlaybackQueueOps.clampPlaybackSpeed(speed)
         playbackRate = clamped
-        // Streams play through the engine varispeed node, so setRate retimes
-        // them too without ever starting a paused player.
         audioEngine.setRate(clamped)
+        // Setting AVPlayer.rate starts playback. Only retime a stream that is
+        // already meant to be playing, or changing speed while paused would
+        // resume audio.
+        if isPlaying {
+            streamingPlayer?.rate = Float(clamped)
+        }
         persistSession()
         refreshAutomixPreparation()
         updateNowPlayingInfo()
@@ -485,6 +499,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         let clamped = min(1.0, max(0.0, newVolume))
         volume = clamped
         audioEngine.setVolume(clamped)
+        streamingPlayer?.volume = Float(clamped)
     }
 
     public func previewEqualizer(enabled: Bool, gainsDb: [Double], preampDb: Double) {
@@ -511,6 +526,9 @@ public final class PlaybackController: NSObject, ObservableObject {
                 isPlaying = false
                 positionSeconds = 0.0
                 try? audioEngine.seek(to: 0.0)
+                // Rewind the stream player too; an AVPlayer left at the end
+                // ignores play() until it is seeked.
+                streamingPlayer?.seek(to: .zero)
                 stopProgressTimer()
                 finishActiveListeningSession()
                 persistSession()
@@ -568,7 +586,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         startPlayer(with: url, track: track, seekTo: seconds, autoPlay: autoPlay)
     }
 
-    /// Remote playback streams through the engine's AVPlayerNode only. Downloading is
+    /// Remote playback streams through AVPlayer only. Downloading is
     /// optional and user-initiated (Download for Offline, download toggles);
     /// playing a track never writes to the cache. A track with an existing
     /// explicit download plays from the local file instead. A newer
@@ -633,24 +651,22 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private var activePositionSeconds: Double {
-        let seconds = audioEngine.currentTime()
-        return seconds.isFinite ? max(0.0, seconds) : 0.0
+        if let streamingPlayer {
+            let seconds = CMTimeGetSeconds(streamingPlayer.currentTime())
+            return seconds.isFinite ? max(0.0, seconds) : 0.0
+        }
+        return audioEngine.currentTime()
     }
 
     private func startStreamingPlayback(url: URL, track: Track, seekTo: Double, autoPlay: Bool) {
-        // Streams ride the engine graph (AVPlayerNode -> mixer tap -> EQ ->
-        // varispeed), so meters, EQ, and speed apply exactly like local files.
-        // Track end arrives via the engine schedule completion; the item
-        // notification below is a guarded backup, and handleTrackFinished
-        // deduplicates repeats.
-        streamingLastPositionSeconds = seekTo
-        let item = audioEngine.loadStream(
-            url: url,
-            startAt: seekTo,
-            rate: playbackRate,
-            volume: volume,
-            duration: track.duration
-        )
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        streamingPlayer = player
+        currentStreamURL = url
+        player.volume = Float(volume)
+        if seekTo > 0 {
+            player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 600))
+        }
         streamingEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
@@ -658,7 +674,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self,
-                      self.audioEngine.currentStreamItem === item,
+                      self.streamingPlayer === player,
                       self.activeTrack?.id == track.id
                 else { return }
                 self.handleTrackFinished()
@@ -671,7 +687,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self,
-                      self.audioEngine.currentStreamItem === item,
+                      self.streamingPlayer === player,
                       self.activeTrack?.id == track.id
                 else { return }
                 self.stopStreamingPlayer()
@@ -685,18 +701,12 @@ public final class PlaybackController: NSObject, ObservableObject {
         isPlaying = false
         if autoPlay {
             activateAudioSession(for: track)
-            do {
-                try audioEngine.play()
-                isBuffering = true
-                isPlaying = true
-                sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-                startProgressTimer()
-            } catch {
-                isBuffering = false
-                let msg = "Unable to stream \"\(track.title)\": \(error.localizedDescription)"
-                playbackError = msg
-                repository.logError(category: "StreamCache", message: msg, trackId: track.id)
-            }
+            player.play()
+            player.rate = Float(playbackRate)
+            isBuffering = true
+            isPlaying = true
+            sessionStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+            startProgressTimer()
         } else {
             isBuffering = false
         }
@@ -713,7 +723,10 @@ public final class PlaybackController: NSObject, ObservableObject {
             NotificationCenter.default.removeObserver(failureObserver)
             streamingFailureObserver = nil
         }
-        audioEngine.stopStream()
+        streamingPlayer?.pause()
+        streamingPlayer = nil
+        currentStreamURL = nil
+        streamMeter.cancel()
     }
 
     /// Runs provider extraction off the main actor behind a timeout, so a
@@ -861,30 +874,24 @@ public final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func sampleProgress() {
-        let isStreaming = audioEngine.hasScheduledStream
+        let isStreaming = streamingPlayer != nil
         guard isStreaming || audioEngine.hasScheduledTrack else { return }
         let pos = max(0.0, activePositionSeconds)
         positionSeconds = pos
-        if isStreaming {
-            // An AVPlayerNode has no timeControlStatus; a stream that is
-            // meant to be playing but whose position stops advancing is
-            // stalled (buffering or dead), same as before.
-            if isPlaying {
-                if pos > streamingLastPositionSeconds + 0.02 {
-                    isBuffering = false
+        if isStreaming, let player = streamingPlayer {
+            if player.timeControlStatus == .playing {
+                isBuffering = false
+                streamingStallSeconds = 0
+            } else if isPlaying {
+                streamingStallSeconds += isAppInForeground ? 0.05 : 0.5
+                if streamingStallSeconds > 30, !didStallRestart, let active = activeTrack {
+                    didStallRestart = true
                     streamingStallSeconds = 0
-                } else {
-                    streamingStallSeconds += isAppInForeground ? 0.05 : 0.5
-                    if streamingStallSeconds > 30, !didStallRestart, let active = activeTrack {
-                        didStallRestart = true
-                        streamingStallSeconds = 0
-                        preparePlayer(for: active, seekTo: positionSeconds, autoPlay: true)
-                        return
-                    }
+                    preparePlayer(for: active, seekTo: positionSeconds, autoPlay: true)
+                    return
                 }
             }
-            streamingLastPositionSeconds = pos
-            if let item = audioEngine.currentStreamItem {
+            if let item = player.currentItem {
                 let itemDuration = CMTimeGetSeconds(item.duration)
                 if itemDuration.isFinite, itemDuration > 0, abs(durationSeconds - itemDuration) > 0.01 {
                     durationSeconds = itemDuration
@@ -896,11 +903,36 @@ public final class PlaybackController: NSObject, ObservableObject {
         let posMs = Int64(pos * 1000.0)
         listeningTracker.tick(positionMs: posMs, isPlaying: isPlaying)
 
-        // Real-time lightweight audio-reactive level sampling (foreground only)
+        // Real-time lightweight audio-reactive level sampling (foreground only).
+        // Local files read the engine meter tap directly. Streams have no
+        // tap on AVPlayer, so while the full player is visible the burst
+        // meter decodes short slices of the same URL in the background;
+        // any failure there only leaves levels decaying, never touches audio.
         let prefs = repository.preferences
-        // Streams now feed the same meter tap as files, so reactive levels
-        // apply to every playing track, not just local/downloaded ones.
-        if isPlaying && isAppInForeground && prefs.auraBackdropEnabled && prefs.audioReactiveAuraEnabled && prefs.motionMode != .reduced {
+        let reactiveEnabled = isPlaying && isAppInForeground && prefs.auraBackdropEnabled
+            && prefs.audioReactiveAuraEnabled && prefs.motionMode != .reduced
+        if reactiveEnabled, streamingPlayer != nil {
+            if isReactiveMeteringVisible, let url = currentStreamURL, let active = activeTrack {
+                let trackID = active.id
+                streamMeter.measure(url: url, at: pos) { [weak self] readings in
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.activeTrack?.id == trackID,
+                              self.isPlaying
+                        else { return }
+                        self.audioLevels = AudioReactiveAnalyzer.computeLevels(
+                            averagePowerLeftDb: readings.averageLeftDb,
+                            averagePowerRightDb: readings.averageRightDb,
+                            peakPowerLeftDb: readings.peakLeftDb,
+                            peakPowerRightDb: readings.peakRightDb,
+                            previous: self.audioLevels
+                        )
+                    }
+                }
+            } else if audioLevels != .zero {
+                audioLevels = AudioReactiveAnalyzer.decayToZero(from: audioLevels)
+            }
+        } else if reactiveEnabled {
             let meters = audioEngine.latestMeterReadings()
             audioLevels = AudioReactiveAnalyzer.computeLevels(
                 averagePowerLeftDb: meters.averageLeftDb,
@@ -960,9 +992,11 @@ public final class PlaybackController: NSObject, ObservableObject {
             nextDuration = 0.0
         }
 
-        let streamedDuration: Double = audioEngine.currentStreamItem.flatMap { item in
-            let seconds = CMTimeGetSeconds(item.duration)
-            return seconds.isFinite && seconds > 0 ? seconds : nil
+        let streamedDuration: Double = streamingPlayer.flatMap { player in
+            player.currentItem.flatMap { item in
+                let seconds = CMTimeGetSeconds(item.duration)
+                return seconds.isFinite && seconds > 0 ? seconds : nil
+            }
         } ?? 0
         let currentDuration = audioEngine.duration > 0
             ? audioEngine.duration
@@ -986,7 +1020,7 @@ public final class PlaybackController: NSObject, ObservableObject {
         guard isPlaying,
               // The file crossfade graph cannot fade a streamed current
               // track; hard-cutting via the queue is safer than overlapping.
-              !audioEngine.hasScheduledStream,
+              streamingPlayer == nil,
               !isAutomixTransitioning,
               let plan = currentAutomixPlan,
               queueTracks.indices.contains(plan.nextIndex)
@@ -1042,7 +1076,7 @@ public final class PlaybackController: NSObject, ObservableObject {
 
     private func performAutomix(plan: AutomixPlan) {
         guard queueTracks.indices.contains(plan.nextIndex) else { return }
-        guard !audioEngine.hasScheduledStream else {
+        guard streamingPlayer == nil else {
             jumpToQueueIndex(plan.nextIndex, autoPlay: true)
             return
         }
@@ -1628,6 +1662,123 @@ enum StreamResolutionTimeout {
             work?.cancel()
             timeout?.cancel()
             continuation?.resume(with: result)
+        }
+    }
+}
+
+/// Measures short slices of a streamed asset with AVAssetReader so the
+/// reactive aura can follow audio that AVPlayer itself cannot meter.
+/// Single-flight and generation-guarded, and fully failure-isolated: a
+/// failed burst reports silence and playback is never touched.
+private final class StreamBurstMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isMeasuring = false
+    private var generation = 0
+
+    func cancel() {
+        lock.lock()
+        generation += 1
+        lock.unlock()
+    }
+
+    func measure(url: URL, at seconds: Double, completion: @escaping (AudioMeterReadings) -> Void) {
+        lock.lock()
+        guard !isMeasuring else {
+            lock.unlock()
+            return
+        }
+        isMeasuring = true
+        let gen = generation
+        lock.unlock()
+        Task.detached(priority: .utility) { [weak self] in
+            let readings = await Self.readBurst(url: url, at: seconds)
+            guard let self else { return }
+            self.lock.lock()
+            self.isMeasuring = false
+            let valid = self.generation == gen
+            self.lock.unlock()
+            if valid {
+                completion(readings)
+            }
+        }
+    }
+
+    private static func readBurst(url: URL, at seconds: Double) async -> AudioMeterReadings {
+        do {
+            let asset = AVURLAsset(url: url)
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            guard let track = tracks.first else { return .silence }
+            let reader = try AVAssetReader(asset: asset)
+            reader.timeRange = CMTimeRange(
+                start: CMTime(seconds: max(0.0, seconds - 0.15), preferredTimescale: 600),
+                duration: CMTime(seconds: 0.35, preferredTimescale: 600)
+            )
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false,
+            ])
+            reader.add(output)
+            guard reader.startReading() else { return .silence }
+            defer { reader.cancelReading() }
+
+            guard let format = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: 48_000,
+                channels: 2,
+                interleaved: false
+            ), let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_096) else {
+                return .silence
+            }
+            var sumSquares = [Double](repeating: 0, count: 2)
+            var peaks = [Float](repeating: 0, count: 2)
+            var frameCounts = [Int](repeating: 0, count: 2)
+            while let sample = output.copyNextSampleBuffer() {
+                let frameCount = CMSampleBufferGetNumSamples(sample)
+                guard frameCount > 0, frameCount <= 4_096 else { continue }
+                let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+                    sample,
+                    at: 0,
+                    frameCount: AVAudioFrameCount(frameCount),
+                    into: buffer.mutableAudioBufferList
+                )
+                guard status == noErr, let channels = buffer.floatChannelData else { continue }
+                for channel in 0..<2 {
+                    let samples = channels[channel]
+                    var channelSum: Double = 0
+                    var channelPeak: Float = 0
+                    for index in 0..<frameCount {
+                        let value = samples[index]
+                        channelSum += Double(value) * Double(value)
+                        channelPeak = max(channelPeak, abs(value))
+                    }
+                    sumSquares[channel] += channelSum
+                    peaks[channel] = max(peaks[channel], channelPeak)
+                    frameCounts[channel] += frameCount
+                }
+                if frameCounts[0] >= 14_400 { break }
+            }
+            guard frameCounts[0] > 0 else { return .silence }
+            func decibels(_ value: Double) -> Float {
+                guard value > 0.000_000_1 else { return -80 }
+                return Float(20.0 * log10(value))
+            }
+            func rmsDb(_ channel: Int) -> Float {
+                guard frameCounts[channel] > 0 else { return -80 }
+                return decibels(sqrt(sumSquares[channel] / Double(frameCounts[channel])))
+            }
+            let rightChannel = frameCounts[1] > 0 ? 1 : 0
+            return AudioMeterReadings(
+                averageLeftDb: rmsDb(0),
+                averageRightDb: rmsDb(rightChannel),
+                peakLeftDb: decibels(Double(peaks[0])),
+                peakRightDb: decibels(Double(peaks[rightChannel]))
+            )
+        } catch {
+            return .silence
         }
     }
 }
