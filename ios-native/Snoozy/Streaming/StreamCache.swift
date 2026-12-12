@@ -14,6 +14,7 @@ public final class StreamCache: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [String: Task<URL, Error>] = [:]
     private var limitBytes: Int64
+    private var pinnedKeys: Set<String> = []
 
     public init(
         directory: URL,
@@ -40,6 +41,22 @@ public final class StreamCache: @unchecked Sendable {
             let limit = limitBytes
             lock.unlock()
             prune(to: limit, keeping: nil)
+        }
+    }
+
+    /// Cache keys (file base names without extension) that pruning must never
+    /// delete: files the user explicitly downloaded for offline playback.
+    /// Replaced wholesale; pinned files may push the total over the limit.
+    public var pinnedCacheKeys: Set<String> {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return pinnedKeys
+        }
+        set {
+            lock.lock()
+            pinnedKeys = newValue
+            lock.unlock()
         }
     }
 
@@ -235,24 +252,29 @@ public final class StreamCache: @unchecked Sendable {
     }
 
     private func prune(to limit: Int64, keeping keepURL: URL?) {
+        lock.lock()
+        let pinned = pinnedKeys
+        lock.unlock()
+
         guard let entries = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return }
 
+        // Pinned files and the just-downloaded keepURL are never candidates,
+        // but their bytes still count toward the total, so the loop below
+        // deletes only unpinned files and stops when none remain.
         var files: [(url: URL, size: Int64, modified: Date)] = entries.compactMap { url in
             guard url != keepURL,
+                  !pinned.contains(url.deletingPathExtension().lastPathComponent),
                   let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             else { return nil }
             return (url, Int64(values.fileSize ?? 0), values.contentModificationDate ?? .distantPast)
         }
 
-        var total = files.reduce(Int64(0)) { $0 + $1.size }
-        if let keepURL,
-           let values = try? keepURL.resourceValues(forKeys: [.fileSizeKey]),
-           let keepSize = values.fileSize {
-            total += Int64(keepSize)
+        var total = entries.reduce(Int64(0)) { total, url in
+            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
 
         guard total > limit else { return }

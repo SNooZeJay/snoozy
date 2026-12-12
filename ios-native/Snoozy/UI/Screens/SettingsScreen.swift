@@ -483,6 +483,9 @@ public struct SettingsScreen: View {
                 return
             }
             _ = repository.importLibraryTransfer(transfer)
+            // Imported download records bypass StreamingService, so pin
+            // their cache files before any later prune can run.
+            streaming.refreshPinnedCacheKeys()
         }
     }
 

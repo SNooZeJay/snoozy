@@ -149,6 +149,7 @@ public final class StreamingService: ObservableObject {
         }
         if cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) != nil {
             repository.recordDownloadedTrack(track)
+            refreshPinnedCacheKeys()
             repository.bannerMessage = "\"\(track.title)\" is already downloaded."
             return
         }
@@ -175,6 +176,7 @@ public final class StreamingService: ObservableObject {
             cache.removeDownload(identifier: identifier)
         }
         repository.forgetDownloadedTrack(track.id)
+        refreshPinnedCacheKeys()
         refreshCacheSize()
         repository.bannerMessage = "Removed \"\(track.title)\" from downloads."
     }
@@ -187,6 +189,7 @@ public final class StreamingService: ObservableObject {
             }
             repository.forgetDownloadedTrack(track.id)
         }
+        refreshPinnedCacheKeys()
         refreshCacheSize()
         repository.bannerMessage = tracks.count == 1
             ? "Removed download."
@@ -206,18 +209,32 @@ public final class StreamingService: ObservableObject {
             for track in repository.downloadedRemoteTracks {
                 repository.forgetDownloadedTrack(track.id)
             }
+            refreshPinnedCacheKeys()
         } catch {
             repository.logError(category: "StreamCache", message: error.localizedDescription)
         }
     }
 
     public func applyCacheLimit() {
+        // Setting maxCacheBytes prunes synchronously, so pins must be live
+        // before the assignment (this also covers the init path).
+        refreshPinnedCacheKeys()
         let megabytes = max(64, repository.preferences.streamCacheLimitMB)
         cache.maxCacheBytes = Int64(megabytes) * 1024 * 1024
         forgetMissingDownloads()
     }
 
-    /// Pruning can delete an old download to make room for a new one. The
+    /// Rebuilds the cache pin set from the download registry. Tracks without
+    /// an online cache key contribute nothing.
+    public func refreshPinnedCacheKeys() {
+        cache.pinnedCacheKeys = Set(
+            repository.downloadedRemoteTracks.compactMap { $0.onlineCacheKey }
+                .map { StreamCache.cacheKey(forIdentifier: $0) }
+        )
+    }
+
+    /// Pinned downloads survive pruning, so this sweep only forgets tracks
+    /// whose file disappeared some other way (manual deletion, clear). The
     /// registry must follow the files, or badges claim offline copies that
     /// are gone.
     private func forgetMissingDownloads() {
@@ -225,6 +242,7 @@ public final class StreamingService: ObservableObject {
         where cache.cachedFileURL(for: track.streamURL, identifier: track.onlineCacheKey) == nil {
             repository.forgetDownloadedTrack(track.id)
         }
+        refreshPinnedCacheKeys()
         refreshCacheSize()
     }
 
