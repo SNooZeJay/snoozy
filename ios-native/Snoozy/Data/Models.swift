@@ -898,10 +898,10 @@ public enum AudioReactiveAnalyzer {
         let rawOverall = min(1.0, avgMono * 0.76 + peakMono * 0.24)
 
         return AudioReactiveLevels(
-            bass: smoothEnvelope(current: previous.bass, target: rawBass, attack: 0.42, release: 0.18),
-            mid: smoothEnvelope(current: previous.mid, target: rawMid, attack: 0.36, release: 0.20),
-            high: smoothEnvelope(current: previous.high, target: rawHigh, attack: 0.52, release: 0.26),
-            overall: smoothEnvelope(current: previous.overall, target: rawOverall, attack: 0.38, release: 0.16)
+            bass: smoothEnvelope(current: previous.bass, target: rawBass, attack: 0.55, release: 0.24),
+            mid: smoothEnvelope(current: previous.mid, target: rawMid, attack: 0.48, release: 0.26),
+            high: smoothEnvelope(current: previous.high, target: rawHigh, attack: 0.62, release: 0.32),
+            overall: smoothEnvelope(current: previous.overall, target: rawOverall, attack: 0.50, release: 0.22)
         )
     }
 

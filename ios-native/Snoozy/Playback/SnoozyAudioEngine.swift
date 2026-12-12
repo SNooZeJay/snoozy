@@ -104,12 +104,17 @@ public final class SnoozyAudioEngine {
 
     public var hasScheduledTrack: Bool { activeFile != nil && activeDuration > 0 }
     public var hasPreparedNextTrack: Bool { idleFile != nil }
-    public var duration: Double { activeDuration }
+    /// Streamed items play through an AVPlayerNode in this graph, so they get
+    /// the same meter tap, EQ, varispeed, and limiter as local files.
+    public var hasScheduledStream: Bool { streamItem != nil }
+    public var currentStreamItem: AVPlayerItem? { streamItem }
+    public var duration: Double { activeDuration > 0 ? activeDuration : streamDuration }
 
     private let engine = AVAudioEngine()
     private let mixer = AVAudioMixerNode()
     private let playerA = AVAudioPlayerNode()
     private let playerB = AVAudioPlayerNode()
+    private let streamNode = AVPlayerNode()
     private let equalizer = AVAudioUnitEQ(numberOfBands: EqualizerBands.count)
     private let varispeed = AVAudioUnitVarispeed()
     // AVFoundation has no limiter wrapper; the Apple Peak Limiter AU is the
@@ -135,6 +140,11 @@ public final class SnoozyAudioEngine {
 
     private var activeToken: UUID?
     private var idleToken: UUID?
+    private var streamItem: AVPlayerItem?
+    private var streamToken: UUID?
+    private var streamDuration: Double = 0
+    private var streamStartSeconds: Double = 0
+    private var streamPausedPosition: Double = 0
     private var isPlayingNode = false
     private var isTransitioning = false
     private var fadeTimer: Timer?
@@ -202,14 +212,61 @@ public final class SnoozyAudioEngine {
         return duration
     }
 
+    /// Schedules a remote AVPlayerItem on the stream node. The item stays
+    /// owned here so the controller can observe load failures and duration
+    /// on the same item that is actually playing.
+    @discardableResult
+    public func loadStream(url: URL, startAt seconds: Double, rate: Double, volume: Double, duration: Double) -> AVPlayerItem {
+        stopInternal()
+        let item = AVPlayerItem(url: url)
+        streamItem = item
+        streamDuration = max(0.0, duration)
+        masterVolume = Self.clampVolume(volume)
+        varispeed.rate = Float(PlaybackQueueOps.clampPlaybackSpeed(rate))
+        scheduleStreamItem(at: seconds)
+        return item
+    }
+
+    public func stopStream() {
+        streamNode.stop()
+        streamItem = nil
+        streamToken = nil
+        streamDuration = 0
+        streamStartSeconds = 0
+        streamPausedPosition = 0
+        isPlayingNode = false
+        meterStore.store(.silence)
+    }
+
+    private func currentStreamTime() -> Double {
+        guard let item = streamItem else { return 0.0 }
+        guard streamNode.isPlaying else { return streamPausedPosition }
+        let seconds = CMTimeGetSeconds(item.currentTime())
+        guard seconds.isFinite else { return streamPausedPosition }
+        let clamped = max(0.0, seconds)
+        return streamDuration > 0 ? min(clamped, streamDuration) : clamped
+    }
+
     public func play() throws {
         try startEngineIfNeeded()
+        if hasScheduledStream {
+            streamNode.play()
+            isPlayingNode = true
+            return
+        }
         guard activeFile != nil else { return }
         activePlayer.play()
         isPlayingNode = true
     }
 
     public func pause() {
+        if hasScheduledStream {
+            streamPausedPosition = currentStreamTime()
+            streamNode.pause()
+            isPlayingNode = false
+            meterStore.store(.silence)
+            return
+        }
         if isTransitioning {
             finishTransitionImmediately()
         }
@@ -229,6 +286,20 @@ public final class SnoozyAudioEngine {
     }
 
     public func seek(to seconds: Double) throws {
+        if hasScheduledStream {
+            let wasPlaying = isPlayingNode
+            let target = streamDuration > 0
+                ? min(max(0.0, seconds), max(0.0, streamDuration - 0.05))
+                : max(0.0, seconds)
+            streamNode.pause()
+            scheduleStreamItem(at: target)
+            if wasPlaying {
+                try startEngineIfNeeded()
+                streamNode.play()
+                isPlayingNode = true
+            }
+            return
+        }
         guard let file = activeFile else { return }
         let wasPlaying = isPlayingNode
         let target = min(max(0.0, seconds), max(0.0, activeDuration - 0.05))
@@ -248,7 +319,9 @@ public final class SnoozyAudioEngine {
 
     public func setVolume(_ volume: Double) {
         masterVolume = Self.clampVolume(volume)
-        if isTransitioning {
+        if hasScheduledStream {
+            streamNode.volume = Float(masterVolume)
+        } else if isTransitioning {
             stepFade()
         } else {
             activePlayer.volume = Float(masterVolume)
@@ -256,6 +329,9 @@ public final class SnoozyAudioEngine {
     }
 
     public func currentTime() -> Double {
+        if hasScheduledStream {
+            return currentStreamTime()
+        }
         guard activeFile != nil else { return 0.0 }
         guard activePlayer.isPlaying,
               let renderTime = activePlayer.lastRenderTime,
@@ -391,6 +467,7 @@ public final class SnoozyAudioEngine {
     private func configureGraph() {
         engine.attach(playerA)
         engine.attach(playerB)
+        engine.attach(streamNode)
         engine.attach(mixer)
         engine.attach(equalizer)
         engine.attach(varispeed)
@@ -398,6 +475,7 @@ public final class SnoozyAudioEngine {
 
         engine.connect(playerA, to: mixer, format: nil)
         engine.connect(playerB, to: mixer, format: nil)
+        engine.connect(streamNode, to: mixer, format: nil)
         connectProcessingChain()
 
         for (index, frequency) in EqualizerBands.frequencies.enumerated() {
@@ -464,6 +542,27 @@ public final class SnoozyAudioEngine {
         idlePlayer.volume = 0.0
 
         connectProcessingChain()
+
+        if streamItem != nil {
+            let target = streamDuration > 0
+                ? min(max(0.0, position), max(0.0, streamDuration - 0.05))
+                : max(0.0, position)
+            scheduleStreamItem(at: target)
+            varispeed.rate = rate
+            if wasPlaying {
+                do {
+                    try startEngineIfNeeded()
+                    streamNode.play()
+                    isPlayingNode = true
+                } catch {
+                    isPlayingNode = false
+                }
+            } else {
+                isPlayingNode = false
+            }
+            finished?()
+            return
+        }
 
         guard let file = activeFile, activeDuration > 0 else {
             isPlayingNode = false
@@ -534,6 +633,38 @@ public final class SnoozyAudioEngine {
         return token
     }
 
+    /// (Re)schedules the stream item from a position. Seeking the item while
+    /// the node is stopped is the AVPlayerNode seek pattern; the completion
+    /// handler is token-guarded so an interrupted schedule cannot report a
+    /// finish for the new one.
+    private func scheduleStreamItem(at seconds: Double) {
+        guard let item = streamItem else { return }
+        let token = UUID()
+        streamToken = token
+        streamNode.stop()
+        let target = max(0.0, seconds)
+        let current = CMTimeGetSeconds(item.currentTime())
+        if !(current.isFinite && abs(current - target) < 0.01) {
+            item.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        }
+        streamStartSeconds = target
+        streamPausedPosition = target
+        streamNode.scheduleItem(item, at: nil, options: []) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.streamDidFinish(token)
+            }
+        }
+        streamNode.volume = Float(masterVolume)
+    }
+
+    private func streamDidFinish(_ token: UUID) {
+        guard token == streamToken, isPlayingNode else { return }
+        streamToken = nil
+        streamPausedPosition = streamDuration
+        isPlayingNode = false
+        onTrackFinished?()
+    }
+
     private func nodeDidFinish(_ token: UUID) {
         guard token == activeToken, isPlayingNode, !isTransitioning else { return }
         activeToken = nil
@@ -580,8 +711,14 @@ public final class SnoozyAudioEngine {
 
         playerA.stop()
         playerB.stop()
+        streamNode.stop()
         playerA.volume = 0.0
         playerB.volume = 0.0
+        streamItem = nil
+        streamToken = nil
+        streamDuration = 0
+        streamStartSeconds = 0
+        streamPausedPosition = 0
 
         activePlayer = playerA
         idlePlayer = playerB

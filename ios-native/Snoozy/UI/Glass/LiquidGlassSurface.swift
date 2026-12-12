@@ -470,7 +470,7 @@ public struct LiquidAuraBackgroundView: View {
     private func intensity(for levels: AudioReactiveLevels) -> Double {
         let user = min(1.0, max(0.0, preferences.auraBackdropIntensity))
         return isImmersivePlayer
-            ? min(1.0, 0.35 + user * 0.45 + levels.overall * 0.15)
+            ? min(1.0, 0.35 + user * 0.45 + levels.overall * 0.30)
             : min(0.5, user * 0.5)
     }
 
@@ -480,7 +480,7 @@ public struct LiquidAuraBackgroundView: View {
             let h = max(1.0, proxy.size.height)
             let glowRadius = max(w, h) * 0.95
             let centerY: CGFloat = isImmersivePlayer ? 0.36 : 0.30
-            let liveScale = 1.0 + levels.overall * 0.05 + levels.bass * 0.02
+            let liveScale = 1.0 + levels.overall * 0.11 + levels.bass * 0.05
 
             ZStack {
                 theme.background
@@ -581,8 +581,10 @@ public struct ArtworkAuraView: View {
     private func aura(time: Double, levels: AudioReactiveLevels) -> some View {
         let energy = levels.overall
         let baseAlpha = min(1.0, max(0.0, intensity))
-        let liveAlpha = (isPlaying ? 1.0 : 0.65) * (0.82 + energy * 0.16)
-        let liveScale = 1.0 + energy * 0.035 + levels.bass * 0.015
+        // Gains sized to be visible: overall energy drives the pool's
+        // brightness/size, bass its swell, high its inner shimmer below.
+        let liveAlpha = (isPlaying ? 1.0 : 0.65) * (0.62 + energy * 0.55)
+        let liveScale = 1.0 + energy * 0.10 + levels.bass * 0.05
         let stateScale: CGFloat = isPlaying ? 1.0 : 0.9
 
         // One pool of light centered behind the cover. The wide layer keeps
@@ -607,8 +609,8 @@ public struct ArtworkAuraView: View {
                 .fill(
                     RadialGradient(
                         stops: [
-                            .init(color: palette.primary.opacity(0.42), location: 0.0),
-                            .init(color: palette.secondary.opacity(0.20), location: 0.45),
+                            .init(color: palette.primary.opacity(0.42 * (0.72 + levels.high * 0.55)), location: 0.0),
+                            .init(color: palette.secondary.opacity(0.20 * (0.72 + levels.mid * 0.45)), location: 0.45),
                             .init(color: palette.tertiary.opacity(0.07), location: 0.72),
                             .init(color: .clear, location: 1.0)
                         ],
@@ -618,6 +620,7 @@ public struct ArtworkAuraView: View {
                     )
                 )
                 .frame(width: size * 1.44, height: size * 1.44)
+                .scaleEffect(1.0 + levels.high * 0.10 + levels.mid * 0.04)
         }
         .scaleEffect(stateScale * liveScale)
         .opacity(min(1.0, baseAlpha * liveAlpha))
