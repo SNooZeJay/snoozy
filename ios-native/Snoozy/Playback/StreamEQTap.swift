@@ -198,7 +198,7 @@ private func streamEQInit(
     clientInfo: UnsafeMutableRawPointer?,
     tapStorageOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>
 ) {
-    tapStorageOut?.pointee = clientInfo
+    tapStorageOut.pointee = clientInfo
 }
 
 private func streamEQPrepare(
