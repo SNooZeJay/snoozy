@@ -1742,7 +1742,7 @@ private final class StreamBurstMeter: @unchecked Sendable {
                 let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
                     sample,
                     at: 0,
-                    frameCount: AVAudioFrameCount(frameCount),
+                    frameCount: CMItemCount(frameCount),
                     into: buffer.mutableAudioBufferList
                 )
                 guard status == noErr, let channels = buffer.floatChannelData else { continue }

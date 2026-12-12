@@ -46,7 +46,7 @@ public struct SettingsScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear Listening History?", isPresented: $showClearHistoryAlert) {
             Button("Cancel", role: .cancel) {}

@@ -830,7 +830,7 @@ public struct PlayerScreen: View {
                 }
                 .padding(.bottom, 8)
             }
-            .scrollBounceBehavior(.never)
+            .snoozyNoBounce()
         }
         .frame(maxHeight: .infinity)
     }
@@ -1166,7 +1166,7 @@ private struct SyncedLyricsListView: View {
             }
             .padding(.vertical, 24)
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .scrollPosition(id: $scrollTargetID, anchor: .center)
         .onChange(of: scrollTargetID) { _, newID in
             let fromProgrammatic = newID == lastProgrammaticTargetID

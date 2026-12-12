@@ -240,7 +240,7 @@ public struct AlbumDetailScreen: View {
             .padding(.horizontal, layout.horizontalPadding)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
@@ -741,7 +741,7 @@ public struct ArtistDetailScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
@@ -920,7 +920,7 @@ public struct OnlineAlbumDetailScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
@@ -1169,7 +1169,7 @@ public struct OnlinePlaylistDetailScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
@@ -1336,7 +1336,7 @@ public struct GenreDetailScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
@@ -1457,7 +1457,7 @@ public struct FolderDetailScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,

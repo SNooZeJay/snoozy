@@ -69,7 +69,7 @@ public struct HomeScreen: View {
             .padding(.top, 10)
             .padding(.bottom, layout.scrollBottomPadding(hasActiveTrack: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear recently played?", isPresented: $showClearRecentsAlert) {
             Button("Cancel", role: .cancel) {}

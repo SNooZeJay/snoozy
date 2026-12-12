@@ -104,7 +104,7 @@ public struct SearchScreen: View {
             .padding(.top, layout.isLandscape ? 8 : 10)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
-        .scrollBounceBehavior(.never)
+        .snoozyNoBounce()
         .toolbar(.hidden, for: .navigationBar)
         .task(id: trimmedQuery) {
             await runOnlineSearch()

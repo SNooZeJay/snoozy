@@ -14,6 +14,7 @@ public struct SnoozyApp: App {
 
         let accentUIColor = UIColor(red: 16.0 / 255.0, green: 185.0 / 255.0, blue: 129.0 / 255.0, alpha: 1.0)
         UINavigationBar.appearance().tintColor = accentUIColor
+        UIScrollView.appearance().bounces = false
         UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = accentUIColor
 
         let store = SnoozyStore()
