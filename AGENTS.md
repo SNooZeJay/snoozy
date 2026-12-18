@@ -1,46 +1,17 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+This is a native iOS application (SwiftUI, iOS 17+). The Android apps (Expo/React Native and the Kotlin android-native project) have been removed; keep this repository iOS-only unless the user explicitly asks to add Android support again.
 
-## Expo has changed — do not trust your training data
+## Project layout
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
-
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+- App sources live in ios-native/Snoozy/; unit tests in ios-native/SnoozyTests/; UI tests in ios-native/SnoozyUITests/.
+- The Xcode project is generated from ios-native/project.yml (XcodeGen). App version (MARKETING_VERSION) and build number (CURRENT_PROJECT_VERSION) live there; do not bump them unless the user asks.
+- GitHub Actions workflows under .github/workflows/ are the build source of truth: ios-tests.yml (unit tests), ios-ui-screenshots.yml (simulator screenshots), and ios-sideloadly-ipa.yml (tests plus unsigned arm64 IPA published to the v3.4.1 GitHub release for Sideloadly).
+- docs/IOS_SIDELOADLY.md and docs/IOS_PHYSICAL_IPHONE_CHECKLIST.md describe install and device verification.
 
 ## Commands
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
-
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
-
-Run lint and typecheck before declaring any task done.
-
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
-
-## Rules
-
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
-
-<!-- Repository-specific note: this project has no `npm run build` script. Use the Expo commands above; the generic Build line in the Sauron block below does not apply. -->
+- There is no package.json, npm build, Expo CLI, Gradle, or Android SDK setup in this repo anymore. Do not run `npm`, `npx expo`, or Gradle commands.
+- On macOS with Xcode, generate the project from ios-native/project.yml and build/test the Snoozy scheme; in CI, dispatch the workflows above instead.
+- The helper scripts that remain are scripts/build-ios-ipa.ps1 (local IPA build on a Mac) and scripts/verify-streaming-fixes.js (live resolver checks; needs Node but is not part of the app build).
 
 <!-- sauron:start (managed by Sauron; edit outside this block) -->
 <!--
