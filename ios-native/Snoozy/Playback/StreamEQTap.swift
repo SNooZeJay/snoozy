@@ -165,6 +165,13 @@ final class StreamEQProcessor: @unchecked Sendable {
         }
     }
 
+    /// Tap storage holds the `StreamEQProcessor` pointer itself (see
+    /// `streamEQInit`); cast it back directly instead of dereferencing the
+    /// object's first word.
+    static func processor(fromStorage storage: UnsafeMutableRawPointer) -> StreamEQProcessor {
+        Unmanaged<StreamEQProcessor>.fromOpaque(storage).takeUnretainedValue()
+    }
+
     func makeTap() -> MTAudioProcessingTap? {
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
@@ -189,8 +196,7 @@ final class StreamEQProcessor: @unchecked Sendable {
 
 private func streamEQProcessor(from tap: MTAudioProcessingTap) -> StreamEQProcessor? {
     let storage = MTAudioProcessingTapGetStorage(tap)
-    let clientInfo = storage.load(as: UnsafeMutableRawPointer.self)
-    return Unmanaged<StreamEQProcessor>.fromOpaque(clientInfo).takeUnretainedValue()
+    return StreamEQProcessor.processor(fromStorage: storage)
 }
 
 private func streamEQInit(

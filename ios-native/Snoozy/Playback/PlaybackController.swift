@@ -1919,7 +1919,7 @@ private final class StreamBurstMeter: @unchecked Sendable {
                 AVNumberOfChannelsKey: 2,
                 AVLinearPCMBitDepthKey: 32,
                 AVLinearPCMIsFloatKey: true,
-                AVLinearPCMIsNonInterleaved: false,
+                AVLinearPCMIsNonInterleaved: true,
             ])
             reader.add(output)
             guard reader.startReading() else { return .silence }
