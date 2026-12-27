@@ -15,7 +15,7 @@ This guide explains how to build the unsigned `Snoozy-iOS-Sideloadly.ipa` for fr
 
 ## 2. Build the `.ipa` on GitHub Actions (Free macOS Runner)
 
-Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on macOS, this repository includes `.github/workflows/ios-sideloadly-ipa.yml` to compile and package `Snoozy-iOS-Sideloadly.ipa` automatically on GitHub's `macos-26` runner.
+Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on macOS, this repository includes `.github/workflows/ios-sideloadly-ipa.yml` to compile and package `Snoozy-iOS-Sideloadly.ipa` automatically on GitHub's `macos-15` runner.
 
 ### Step-by-Step Build Instructions
 
@@ -31,7 +31,7 @@ Because compiling Swift into an iOS arm64 binary requires the Apple iOS SDK on m
    ```
 3. Open your GitHub repository in the browser and click the **Actions** tab.
 4. Select **Build Snoozy iOS Sideloadly IPA** in the left sidebar.
-5. Wait roughly 2 to 3 minutes for the workflow run to finish (it runs XcodeGen, builds the `Release` `iphoneos` app with `CODE_SIGNING_ALLOWED=NO`, and packages `Payload/Snoozy.app` into `Snoozy-iOS-Sideloadly.ipa`). Unit tests run in the separate **iOS Unit Tests** workflow.
+5. Wait for the workflow to finish. It installs XcodeGen, runs `SnoozyTests`, builds the `Release` `iphoneos` app with `CODE_SIGNING_ALLOWED=NO`, and packages `Payload/Snoozy.app` into `Snoozy-iOS-Sideloadly.ipa`.
 6. Scroll to the **Artifacts** section at the bottom of the workflow summary page and download **`Snoozy-iOS-Sideloadly-IPA`**, then unzip it to get **`Snoozy-iOS-Sideloadly.ipa`**.
 
 ---
@@ -78,5 +78,3 @@ Snoozy supports `.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.alac`, `.aiff`, `.aif
 2. Select individual audio tracks or an entire music folder from anywhere in the iPhone Files picker (such as Downloads, iCloud Drive, or an external USB drive).
 3. Snoozy copies the tracks into its offline `Documents/` storage and indexes their embedded tags, artwork, and `.lrc` files immediately.
 
-### Method C: Instant Built-In Synth Demo Track
-- If your library is empty when you first open Snoozy, tap **Generate Demo Synth Track (.WAV + Synced .LRC)** on the Home card to synthesize an offline stereo ambient chord pad (`Snoozy Liquid Glass Demo.wav`) with synced `.lrc` lyrics so you can test the Liquid Glass player, Lock Screen controls, and lyrics syncing immediately.

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish the built IPA to the v3.4.1 GitHub Release"
+        description: "Publish the built IPA to the GitHub Release matching MARKETING_VERSION"
         type: boolean
         default: true
   push:
@@ -12,6 +12,7 @@ on:
       - main
       - master
       - "release/**"
+      - "maintenance/**"
 
 permissions:
   contents: write
@@ -19,7 +20,7 @@ permissions:
 jobs:
   build-unsigned-ipa:
     name: Build Unsigned Snoozy.ipa (iPhone 13 mini / arm64)
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,9 +31,30 @@ jobs:
             brew install xcodegen
           fi
 
+      # Liquid Glass symbols need the iOS 26 SDK. The macos-15 image ships
+      # Xcode 26 alongside a default Xcode 16, so select it explicitly.
+      - name: Select Xcode 26
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26.*.app | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
       - name: Generate Xcode project
         working-directory: ios-native
         run: xcodegen generate
+
+      - name: Test (SnoozyTests)
+        working-directory: ios-native
+        run: |
+          set -o pipefail
+          mkdir -p build
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin); ids=[dev['udid'] for devs in d['devices'].values() for dev in devs if dev.get('isAvailable') and dev.get('name','') == 'iPhone 17']; print(ids[0] if ids else '')")
+          if [ -z "$SIM_ID" ]; then echo "::error::No iPhone 17 simulator found"; exit 1; fi
+          xcodebuild test \
+            -project Snoozy.xcodeproj \
+            -scheme Snoozy \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild-test.log
 
       - name: Build unsigned Release .app for iOS (arm64)
         working-directory: ios-native
@@ -107,15 +129,28 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish Direct Download GitHub Release (v3.4.1)
+      - name: Resolve release version
+        id: version
+        run: |
+          VERSION=$(sed -n 's/.*MARKETING_VERSION: "\([0-9.]*\)".*/\1/p' ios-native/project.yml | head -1)
+          if [ -z "$VERSION" ]; then
+            echo "MARKETING_VERSION not found in ios-native/project.yml" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$VERSION"
+
+      - name: Publish Direct Download GitHub Release
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if gh release view v3.4.1 >/dev/null 2>&1; then
-            gh release upload v3.4.1 ios-native/build/Snoozy-iOS-Sideloadly.ipa --clobber
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ios-native/build/Snoozy-iOS-Sideloadly.ipa --clobber
           else
-            gh release create v3.4.1 ios-native/build/Snoozy-iOS-Sideloadly.ipa \
-              --title "Snoozy v3.4.1 (Sideloadly IPA)" \
-              --notes "Unsigned iOS arm64 Sideloadly package for Snoozy v3.4.1 (Automix crossfade, ten-band equalizer, artwork aura)."
+            gh release create "$TAG" ios-native/build/Snoozy-iOS-Sideloadly.ipa \
+              --title "Snoozy $TAG (Sideloadly IPA)" \
+              --notes "Unsigned iOS arm64 Sideloadly package for Snoozy $TAG. Local playback with crossfade and a ten-band equalizer, YouTube Music streaming with retry and offline fallback, and a branded launch screen."
           fi

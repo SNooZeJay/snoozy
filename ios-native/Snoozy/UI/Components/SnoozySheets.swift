@@ -48,6 +48,7 @@ public struct TrackActionsSheetView: View {
     public let onAddToPlaylist: () -> Void
     public let onToggleFavorite: () -> Void
     public let onEditMetadata: () -> Void
+    public var onDownloadOffline: (() -> Void)? = nil
     public var onDeleteTrack: (() -> Void)? = nil
     @State private var showDeleteConfirm: Bool = false
     @Environment(\.dismiss) private var dismiss
@@ -100,13 +101,21 @@ public struct TrackActionsSheetView: View {
                             onToggleFavorite()
                             dismiss()
                         }
+                        if track.isRemote, let onDownloadOffline {
+                            sheetActionRow(icon: "arrow.down.circle.fill", title: "Download for Offline") {
+                                onDownloadOffline()
+                                dismiss()
+                            }
+                        }
                         sheetActionRow(icon: "slider.horizontal.3", title: "Edit song metadata") {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 onEditMetadata()
                             }
                         }
-                        if onDeleteTrack != nil {
+                        // Remote tracks have no local library file to delete;
+                        // downloads are removed from Library > Downloads.
+                        if onDeleteTrack != nil, !track.isRemote {
                             sheetActionRow(icon: "trash", title: "Delete from Library", isDestructive: true) {
                                 showDeleteConfirm = true
                             }
@@ -202,7 +211,7 @@ public struct AddToPlaylistSheetView: View {
                         preferences: preferences
                     ) {
                         if let createdId = repository.createPlaylist(name: newPlaylistName) {
-                            repository.addToPlaylist(playlistId: createdId, trackId: track.id)
+                            repository.addToPlaylist(playlistId: createdId, track: track)
                             newlyAddedIds.insert(createdId)
                             newPlaylistName = ""
                         }
@@ -226,7 +235,7 @@ public struct AddToPlaylistSheetView: View {
                                 let isAdded = newlyAddedIds.contains(playlist.id) || playlist.trackIds.contains(track.id)
                                 Button {
                                     if !isAdded {
-                                        repository.addToPlaylist(playlistId: playlist.id, trackId: track.id)
+                                        repository.addToPlaylist(playlistId: playlist.id, track: track)
                                         newlyAddedIds.insert(playlist.id)
                                     }
                                 } label: {
@@ -330,11 +339,11 @@ public struct AddSongsToPlaylistSheetView: View {
                                 if isMember {
                                     repository.removeFromPlaylist(playlistId: playlistId, trackId: track.id)
                                 } else {
-                                    repository.addToPlaylist(playlistId: playlistId, trackId: track.id)
+                                    repository.addToPlaylist(playlistId: playlistId, track: track)
                                 }
                             } label: {
                                 HStack(spacing: 12) {
-                                    SnoozyArtworkView(artworkPath: track.artworkPath, size: 42, cornerRadius: 10, theme: theme)
+                                    SnoozyArtworkView(artworkPath: track.artworkPath, remoteArtworkURL: track.remoteArtworkURL, size: 42, cornerRadius: 10, theme: theme)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(track.title)
                                             .font(SnoozyTypography.body(15, bold: true))
@@ -407,7 +416,7 @@ public struct QueueSheetView: View {
                                         playback.playQueueItem(at: index)
                                     } label: {
                                         HStack(spacing: 10) {
-                                            SnoozyArtworkView(artworkPath: track.artworkPath, size: 42, cornerRadius: 10, theme: theme)
+                                            SnoozyArtworkView(artworkPath: track.artworkPath, remoteArtworkURL: track.remoteArtworkURL, size: 42, cornerRadius: 10, theme: theme)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(track.title)
                                                     .font(SnoozyTypography.body(14, bold: true))

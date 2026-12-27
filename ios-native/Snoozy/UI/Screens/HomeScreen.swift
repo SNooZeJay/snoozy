@@ -69,6 +69,7 @@ public struct HomeScreen: View {
             .padding(.top, 10)
             .padding(.bottom, layout.scrollBottomPadding(hasActiveTrack: playback.activeTrack != nil))
         }
+        .snoozyNoBounce()
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear recently played?", isPresented: $showClearRecentsAlert) {
             Button("Cancel", role: .cancel) {}
@@ -167,11 +168,13 @@ public struct HomeScreen: View {
             }
         }
         .padding(16)
-        .liquidGlassSurface(
-            cornerRadius: 22,
-            glassMode: repository.preferences.glassMode,
-            refractionIntensity: repository.preferences.refractionIntensity,
-            tintColor: theme.accent
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(theme.isDark ? 0.08 : 0.22), lineWidth: 0.6)
         )
     }
 
@@ -211,23 +214,16 @@ public struct HomeScreen: View {
                     )
                 }
             }
-
-            Button {
-                Task { await repository.createSampleSynthTrack() }
-            } label: {
-                Text("Generate Demo Synth Track (.WAV + Synced .LRC)")
-                    .font(SnoozyTypography.caption(12, bold: true))
-                    .foregroundStyle(theme.accent)
-                    .padding(.top, 4)
-            }
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-        .liquidGlassSurface(
-            cornerRadius: 24,
-            glassMode: repository.preferences.glassMode,
-            refractionIntensity: repository.preferences.refractionIntensity,
-            tintColor: theme.accent
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(theme.isDark ? 0.08 : 0.22), lineWidth: 0.6)
         )
     }
 
@@ -254,6 +250,7 @@ public struct HomeScreen: View {
                                 title: track.title,
                                 subtitle: track.artist,
                                 artworkPath: track.artworkPath,
+                                remoteArtworkURL: track.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 playback.playTrack(track, queue: recents)
@@ -302,6 +299,7 @@ public struct HomeScreen: View {
                                 title: album.title,
                                 subtitle: album.artist,
                                 artworkPath: album.artworkPath,
+                                remoteArtworkURL: album.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 onOpenAlbum(album.id)
@@ -385,7 +383,7 @@ public struct HomeScreen: View {
                                 onMenu: { onSelectTrackForMenu(item.track) },
                                 onPlayNext: { playback.playNext(item.track) },
                                 onAddToQueue: { playback.addToQueue(item.track) },
-                                onToggleFavorite: { repository.toggleFavorite(item.track.id) }
+                                onToggleFavorite: { repository.toggleFavorite(item.track) }
                             )
                         }
                     }
@@ -413,6 +411,7 @@ public struct HomeScreen: View {
                                 title: track.title,
                                 subtitle: track.artist,
                                 artworkPath: track.artworkPath,
+                                remoteArtworkURL: track.remoteArtworkURL,
                                 size: layout.shelfItemSize
                             ) {
                                 playback.playTrack(track, queue: favs)
@@ -456,6 +455,7 @@ public struct HomeScreen: View {
                                     } else {
                                         SnoozyPlaylistCollageView(
                                             artworkPaths: tracks.map(\.artworkPath),
+                                            remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                                             size: layout.shelfItemSize,
                                             cornerRadius: 14,
                                             theme: theme
@@ -568,6 +568,7 @@ public struct HomeScreen: View {
         case .folders: return "\(repository.folderNames.count)"
         case .genres: return "\(repository.genreNames.count)"
         case .favorites: return "\(repository.favoriteTracks.count)"
+        case .downloads: return "\(repository.downloadedRemoteTracks.count)"
         }
     }
 
@@ -605,6 +606,7 @@ public struct HomeScreen: View {
         title: String,
         subtitle: String,
         artworkPath: String?,
+        remoteArtworkURL: URL? = nil,
         size: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
@@ -612,6 +614,7 @@ public struct HomeScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 SnoozyArtworkView(
                     artworkPath: artworkPath,
+                    remoteArtworkURL: remoteArtworkURL,
                     size: size,
                     cornerRadius: 14,
                     theme: theme
@@ -645,7 +648,7 @@ public struct HomeScreen: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(theme.inkMuted)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
         }

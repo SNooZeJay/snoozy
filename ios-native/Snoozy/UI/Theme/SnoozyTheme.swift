@@ -382,6 +382,38 @@ public extension View {
     func snoozyHorizontalScrollZone(id: String) -> some View {
         modifier(SnoozyHorizontalScrollZoneModifier(id: id))
     }
+
+    /// Hard stop at scroll edges instead of the rubber-band stretch. SwiftUI
+    /// has no `.never` bounce behavior on the iOS 17 target, so this finds
+    /// the real UIScrollViews in the window and disables bouncing on them.
+    func snoozyNoBounce() -> some View {
+        background(SnoozyNoBounceView())
+    }
+}
+
+private struct SnoozyNoBounceView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = uiView.window else { return }
+            Self.disableBounce(in: window)
+        }
+    }
+
+    private static func disableBounce(in view: UIView) {
+        if let scrollView = view as? UIScrollView {
+            scrollView.bounces = false
+        }
+        for subview in view.subviews {
+            disableBounce(in: subview)
+        }
+    }
 }
 
 private struct SnoozyResponsiveLayoutKey: EnvironmentKey {

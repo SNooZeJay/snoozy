@@ -15,6 +15,10 @@ public struct PlayerScreen: View {
     public let onClose: () -> Void
     public let onOpenArtist: (String) -> Void
     public let onOpenAlbum: (String) -> Void
+    /// Downloads a remote track for offline playback through the same
+    /// StreamingService path as the song options menu. Optional so previews
+    /// and tests can omit the streaming stack.
+    public var onDownloadForOffline: ((Track) async -> Void)? = nil
 
     @State private var mode: NowPlayingViewMode = .artwork
     @State private var isScrubbing: Bool = false
@@ -24,6 +28,8 @@ public struct PlayerScreen: View {
     @State private var showMetadataSheet: Bool = false
     @State private var showTrackInfoSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var isStartingRadio: Bool = false
+    @State private var isDownloadingOffline: Bool = false
 
     private static let speedChoices: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
@@ -34,7 +40,8 @@ public struct PlayerScreen: View {
         artworkNamespace: Namespace.ID? = nil,
         onClose: @escaping () -> Void,
         onOpenArtist: @escaping (String) -> Void,
-        onOpenAlbum: @escaping (String) -> Void
+        onOpenAlbum: @escaping (String) -> Void,
+        onDownloadForOffline: ((Track) async -> Void)? = nil
     ) {
         self.repository = repository
         self.playback = playback
@@ -43,6 +50,7 @@ public struct PlayerScreen: View {
         self.onClose = onClose
         self.onOpenArtist = onOpenArtist
         self.onOpenAlbum = onOpenAlbum
+        self.onDownloadForOffline = onDownloadForOffline
     }
 
     public var body: some View {
@@ -127,6 +135,9 @@ public struct PlayerScreen: View {
                 }
             }
             .environment(\.snoozyLayout, layout)
+            // Stream level bursts only run while this screen is visible.
+            .onAppear { playback.isReactiveMeteringVisible = true }
+            .onDisappear { playback.isReactiveMeteringVisible = false }
         }
     }
 
@@ -264,21 +275,16 @@ public struct PlayerScreen: View {
 
                 let artView = SnoozyArtworkView(
                     artworkPath: track.artworkPath,
+                    remoteArtworkURL: track.remoteArtworkURL,
                     size: artSize,
                     cornerRadius: max(16, artSize * 0.065),
                     theme: theme
                 )
                 .shadow(
-                    color: playback.activePalette.primary.opacity(playback.isPlaying ? 0.28 : 0.12),
-                    radius: playback.isPlaying ? 16 : 8,
+                    color: Color.black.opacity(playback.isPlaying ? 0.42 : 0.24),
+                    radius: playback.isPlaying ? 18 : 10,
                     x: 0,
                     y: playback.isPlaying ? 10 : 5
-                )
-                .shadow(
-                    color: Color.black.opacity(playback.isPlaying ? 0.50 : 0.26),
-                    radius: playback.isPlaying ? 20 : 8,
-                    x: 0,
-                    y: playback.isPlaying ? 10 : 4
                 )
                 .scaleEffect(playback.isPlaying ? 1.015 : 0.86)
                 .animation(.spring(response: 0.44, dampingFraction: 0.74), value: playback.isPlaying)
@@ -347,14 +353,14 @@ public struct PlayerScreen: View {
                 SnoozyGlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         Button {
-                            repository.toggleFavorite(track.id)
+                            repository.toggleFavorite(track)
                         } label: {
                             Image(systemName: isFav ? "star.fill" : "star")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(isFav ? theme.accent : .white)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .liquidGlassSurface(
-                                    cornerRadius: 18,
+                                    cornerRadius: 22,
                                     glassMode: repository.preferences.glassMode,
                                     refractionIntensity: repository.preferences.refractionIntensity,
                                     tintColor: isFav ? theme.accent : .white,
@@ -381,6 +387,7 @@ public struct PlayerScreen: View {
                 HStack(spacing: 12) {
                     SnoozyArtworkView(
                         artworkPath: track.artworkPath,
+                        remoteArtworkURL: track.remoteArtworkURL,
                         size: 50,
                         cornerRadius: 10,
                         theme: theme
@@ -406,14 +413,14 @@ public struct PlayerScreen: View {
             .buttonStyle(.plain)
 
             Button {
-                repository.toggleFavorite(track.id)
+                repository.toggleFavorite(track)
             } label: {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(isFav ? theme.accent : .white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .liquidGlassSurface(
-                        cornerRadius: 17,
+                        cornerRadius: 22,
                         glassMode: repository.preferences.glassMode,
                         refractionIntensity: repository.preferences.refractionIntensity,
                         tintColor: isFav ? theme.accent : .white,
@@ -440,12 +447,23 @@ public struct PlayerScreen: View {
                     Label("Add to a Playlist…", systemImage: "music.note.list")
                 }
                 Button {
-                    repository.toggleFavorite(track.id)
+                    repository.toggleFavorite(track)
                 } label: {
                     Label(
                         isFav ? "Undo Favorite" : "Favorite",
                         systemImage: isFav ? "star.slash" : "star.fill"
                     )
+                }
+                if track.isRemote, onDownloadForOffline != nil {
+                    Button {
+                        downloadForOfflineNowPlaying(track)
+                    } label: {
+                        Label(
+                            isDownloadingOffline ? "Downloading…" : "Download for Offline",
+                            systemImage: isDownloadingOffline ? "arrow.down.circle" : "arrow.down.to.line"
+                        )
+                    }
+                    .disabled(isDownloadingOffline)
                 }
             }
 
@@ -465,6 +483,17 @@ public struct PlayerScreen: View {
                     }
                 } label: {
                     Label("Go to Artist", systemImage: "music.mic")
+                }
+                if track.onlineProvider == .youTube, track.onlineID != nil {
+                    Button {
+                        startRadio(for: track)
+                    } label: {
+                        Label(
+                            isStartingRadio ? "Starting Radio…" : "Start Radio",
+                            systemImage: "dot.radiowaves.left.and.right"
+                        )
+                    }
+                    .disabled(isStartingRadio)
                 }
             }
 
@@ -499,9 +528,9 @@ public struct PlayerScreen: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .liquidGlassSurface(
-                    cornerRadius: 18,
+                    cornerRadius: 22,
                     glassMode: repository.preferences.glassMode,
                     refractionIntensity: repository.preferences.refractionIntensity,
                     tintColor: .white,
@@ -511,6 +540,43 @@ public struct PlayerScreen: View {
         .accessibilityLabel("More options")
     }
 
+    /// Runs the shared Download for Offline path for the track captured at
+    /// tap time, so queue changes cannot redirect the download.
+    private func downloadForOfflineNowPlaying(_ track: Track) {
+        guard !isDownloadingOffline, let onDownloadForOffline else { return }
+        isDownloadingOffline = true
+        Task { @MainActor in
+            defer { isDownloadingOffline = false }
+            await onDownloadForOffline(track)
+        }
+    }
+
+    private func startRadio(for track: Track) {
+        guard !isStartingRadio,
+              track.onlineProvider == .youTube,
+              let videoID = track.onlineID,
+              !videoID.isEmpty
+        else { return }
+        isStartingRadio = true
+        Task { @MainActor in
+            defer { isStartingRadio = false }
+            do {
+                let radio = try await YouTubeMusicProvider.radioTracks(videoID: videoID)
+                let allowed = radio.filter {
+                    repository.preferences.explicitContentFilter.allows(explicit: $0.isExplicit)
+                }
+                guard !allowed.isEmpty else {
+                    repository.bannerMessage = "No radio tracks were available for this song."
+                    return
+                }
+                playback.replaceUpcomingQueue(with: allowed.map(\.asTrack))
+                repository.bannerMessage = "Radio queued after this song."
+            } catch {
+                repository.bannerMessage = "Radio failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func inlineLyricsView(for track: Track) -> some View {
         let offset = repository.lyricsOffset(for: track.id)
 
@@ -518,14 +584,12 @@ public struct PlayerScreen: View {
             lyricsSyncOffsetControls(for: track, offset: offset)
 
             if let lyrics = playback.activeLyrics, !lyrics.lines.isEmpty {
-                TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.25)) { _ in
-                    let activeIdx = LyricsEngine.activeLineIndex(
-                        lyrics: lyrics,
-                        positionSeconds: playback.positionSeconds,
-                        offsetSeconds: offset
-                    )
-                    lyricsScrollContent(lyrics: lyrics, activeIdx: activeIdx, offset: offset)
-                }
+                SyncedLyricsListView(
+                    lyrics: lyrics,
+                    playback: playback,
+                    offset: offset,
+                    accent: theme.accent
+                )
             } else {
                 emptyLyricsView
             }
@@ -550,6 +614,7 @@ public struct PlayerScreen: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
+                .frame(minHeight: 36)
                 .liquidGlassSurface(cornerRadius: 10, glassMode: repository.preferences.glassMode, tintColor: .white, variant: .ultraClear)
 
                 Button("+0.5s") {
@@ -559,6 +624,7 @@ public struct PlayerScreen: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
+                .frame(minHeight: 36)
                 .liquidGlassSurface(cornerRadius: 10, glassMode: repository.preferences.glassMode, tintColor: .white, variant: .ultraClear)
 
                 if abs(offset) >= 0.05 {
@@ -587,71 +653,16 @@ public struct PlayerScreen: View {
         }
     }
 
-    private func lyricsScrollContent(lyrics: ParsedLyrics, activeIdx: Int?, offset: Double) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(lyrics.lines) { line in
-                        lyricsLineButton(
-                            line: line,
-                            isCurrent: activeIdx == line.id,
-                            isSynchronized: lyrics.isSynced,
-                            offset: offset
-                        )
-                    }
-                }
-                .padding(.vertical, 24)
-            }
-            .onChange(of: activeIdx) { _, newIdx in
-                if let newIdx {
-                    withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
-                        proxy.scrollTo(newIdx, anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
-    private func lyricsLineButton(
-        line: LyricLine,
-        isCurrent: Bool,
-        isSynchronized: Bool,
-        offset: Double
-    ) -> some View {
-        let fontSize: CGFloat = isCurrent ? 25.0 : 20.0
-        let textColor: Color = isCurrent ? .white : Color.white.opacity(0.38)
-        let blurRadius: CGFloat = (isCurrent || !isSynchronized) ? 0.0 : 0.4
-        let scale: CGFloat = isCurrent ? 1.0 : 0.96
-
-        return Button {
-            if let t = line.timeSeconds {
-                playback.seek(to: max(0.0, t + offset))
-            }
-        } label: {
-            Text(line.text)
-                .font(SnoozyTypography.display(fontSize))
-                .foregroundStyle(textColor)
-                .blur(radius: blurRadius)
-                .scaleEffect(scale, anchor: .leading)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isCurrent)
-        }
-        .buttonStyle(.plain)
-        .id(line.id)
-    }
-
     private var emptyLyricsView: some View {
         VStack(spacing: 10) {
             Spacer()
             Image(systemName: "quote.bubble")
                 .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.45))
-            Text("No Local Lyrics Available")
+            Text("No Lyrics Available")
                 .font(SnoozyTypography.headline(17))
                 .foregroundStyle(.white)
-            Text("Place a matching .lrc file next to this song in On My iPhone > Snoozy or embed USLT/SYLT tags.")
+            Text("No lyrics were found for this song in YouTube Music, LRCLIB, or local files. A matching .lrc file placed next to a local song will be used automatically.")
                 .font(SnoozyTypography.footnote(13))
                 .foregroundStyle(Color.white.opacity(0.66))
                 .multilineTextAlignment(.center)
@@ -744,6 +755,7 @@ public struct PlayerScreen: View {
                                 HStack(spacing: 10) {
                                     SnoozyArtworkView(
                                         artworkPath: item.artworkPath,
+                                        remoteArtworkURL: item.remoteArtworkURL,
                                         size: 44,
                                         cornerRadius: 9,
                                         theme: theme
@@ -781,7 +793,7 @@ public struct PlayerScreen: View {
                                     Image(systemName: "chevron.up")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(Color.white.opacity(0.65))
-                                        .frame(width: 30, height: 34)
+                                        .frame(width: 38, height: 44)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -793,7 +805,7 @@ public struct PlayerScreen: View {
                                     Image(systemName: "chevron.down")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(Color.white.opacity(0.65))
-                                        .frame(width: 30, height: 34)
+                                        .frame(width: 38, height: 44)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -804,7 +816,7 @@ public struct PlayerScreen: View {
                                 Image(systemName: "minus.circle.fill")
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(Color.white.opacity(0.55))
-                                    .frame(width: 32, height: 34)
+                                    .frame(width: 38, height: 44)
                             }
                             .buttonStyle(.plain)
                         }
@@ -818,6 +830,7 @@ public struct PlayerScreen: View {
                 }
                 .padding(.bottom, 8)
             }
+            .snoozyNoBounce()
         }
         .frame(maxHeight: .infinity)
     }
@@ -1006,7 +1019,7 @@ public struct PlayerScreen: View {
                     Image(systemName: "quote.bubble.fill")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(mode == .lyrics ? theme.accentInk : Color.white.opacity(0.78))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                         .background(
                             Group {
                                 if mode == .lyrics {
@@ -1026,7 +1039,7 @@ public struct PlayerScreen: View {
                         tintColor: UIColor.white.withAlphaComponent(0.78),
                         activeTintColor: UIColor(theme.accent)
                     )
-                    .frame(width: 44, height: 36)
+                    .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Audio output")
 
@@ -1050,7 +1063,7 @@ public struct PlayerScreen: View {
                     Text(String(format: "%.2gx", playback.playbackRate))
                         .font(SnoozyTypography.caption(12, bold: true))
                         .foregroundStyle(abs(playback.playbackRate - 1.0) > 0.01 ? theme.accent : Color.white.opacity(0.75))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Playback speed")
 
@@ -1063,7 +1076,7 @@ public struct PlayerScreen: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(repository.preferences.equalizerEnabled ? theme.accent : Color.white.opacity(0.78))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Equalizer")
@@ -1080,7 +1093,7 @@ public struct PlayerScreen: View {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(mode == .queue ? theme.accentInk : Color.white.opacity(0.78))
-                            .frame(width: 44, height: 36)
+                            .frame(width: 44, height: 44)
                             .background(
                                 Group {
                                     if mode == .queue {
@@ -1119,6 +1132,167 @@ public struct PlayerScreen: View {
     }
 }
 
+/// Synced lyrics list. Line styling lives in per-line leaf views driven by
+/// the playback timeline, so a position tick does not rebuild the whole
+/// list. Auto-scroll uses the iOS 17 scrollPosition binding: changes not
+/// stamped as programmatic are user scrolling, which suspends following
+/// while dragging and for a short grace period after.
+private struct SyncedLyricsListView: View {
+    let lyrics: ParsedLyrics
+    let playback: PlaybackController
+    let offset: Double
+    let accent: Color
+
+    @State private var scrollTargetID: Int?
+    @State private var suppressAutoScrollUntil: Date = .distantPast
+    @State private var lastProgrammaticTargetID: Int?
+    @State private var lastProgrammaticAt: Date = .distantPast
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
+                    SyncedLyricLineView(
+                        line: line,
+                        nextLineStart: index + 1 < lyrics.lines.count
+                            ? lyrics.lines[index + 1].timeSeconds
+                            : nil,
+                        isSynced: lyrics.isSynced,
+                        offset: offset,
+                        accent: accent,
+                        playback: playback
+                    )
+                }
+            }
+            .padding(.vertical, 24)
+        }
+        .snoozyNoBounce()
+        .scrollPosition(id: $scrollTargetID, anchor: .center)
+        .onChange(of: scrollTargetID) { _, newID in
+            let fromProgrammatic = newID == lastProgrammaticTargetID
+                && Date().timeIntervalSince(lastProgrammaticAt) < 1.0
+            if !fromProgrammatic {
+                suppressAutoScrollUntil = Date().addingTimeInterval(3.0)
+            }
+        }
+        .background(
+            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.2)) { _ in
+                Color.clear
+                    .onChange(of: LyricsEngine.activeLineIndex(
+                        lyrics: lyrics,
+                        positionSeconds: playback.positionSeconds,
+                        offsetSeconds: offset
+                    )) { _, newIdx in
+                        guard let newIdx,
+                              lyrics.lines.indices.contains(newIdx),
+                              Date() >= suppressAutoScrollUntil
+                        else { return }
+                        scrollProgrammatically(to: lyrics.lines[newIdx].id, animated: true)
+                    }
+            }
+        )
+        .task(id: lyrics) {
+            if let idx = LyricsEngine.activeLineIndex(
+                lyrics: lyrics,
+                positionSeconds: playback.positionSeconds,
+                offsetSeconds: offset
+            ), lyrics.lines.indices.contains(idx) {
+                scrollProgrammatically(to: lyrics.lines[idx].id, animated: false)
+            }
+        }
+    }
+
+    private func scrollProgrammatically(to lineID: Int, animated: Bool) {
+        lastProgrammaticTargetID = lineID
+        lastProgrammaticAt = Date()
+        if animated {
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
+                scrollTargetID = lineID
+            }
+        } else {
+            scrollTargetID = lineID
+        }
+    }
+}
+
+/// One lyric line. Reads the authoritative playback position from the
+/// controller on a short timeline leaf so only this row re-renders.
+/// Word highlighting appears only when the source carries word timestamps.
+private struct SyncedLyricLineView: View {
+    let line: LyricLine
+    let nextLineStart: Double?
+    let isSynced: Bool
+    let offset: Double
+    let accent: Color
+    let playback: PlaybackController
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.15)) { _ in
+            let effective = max(0.0, playback.positionSeconds - offset)
+            let isCurrent = isSynchronizedActive(effective: effective)
+            let isPast = isSynced
+                && nextLineStart != nil
+                && effective + 0.08 >= (nextLineStart ?? 0)
+
+            Button {
+                if let t = line.timeSeconds {
+                    playback.seek(to: max(0.0, t + offset))
+                }
+            } label: {
+                Group {
+                    if isCurrent, !line.words.isEmpty {
+                        Text(attributedWords(effective: effective))
+                            .font(SnoozyTypography.display(25.0))
+                    } else {
+                        Text(line.text)
+                            .font(SnoozyTypography.display(isCurrent ? 25.0 : 20.0))
+                            .foregroundStyle(textColor(isCurrent: isCurrent, isPast: isPast))
+                    }
+                }
+                .blur(radius: (!isCurrent && isSynced && !isPast) ? 0.4 : 0.0)
+                .scaleEffect(isCurrent ? 1.0 : 0.96, anchor: .leading)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+                .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isCurrent)
+            }
+            .buttonStyle(.plain)
+        }
+        .id(line.id)
+    }
+
+    private func isSynchronizedActive(effective: Double) -> Bool {
+        guard isSynced, let start = line.timeSeconds else { return false }
+        guard effective + 0.08 >= start else { return false }
+        if let nextLineStart {
+            return effective + 0.08 < nextLineStart
+        }
+        return true
+    }
+
+    private func textColor(isCurrent: Bool, isPast: Bool) -> Color {
+        if isCurrent { return .white }
+        if !isSynced { return .white.opacity(0.62) }
+        return isPast ? .white.opacity(0.55) : .white.opacity(0.38)
+    }
+
+    private func attributedWords(effective: Double) -> AttributedString {
+        let activeWord = LyricsEngine.activeWordIndex(words: line.words, positionSeconds: effective)
+        var result = AttributedString()
+        for (idx, word) in line.words.enumerated() {
+            var chunk = AttributedString(word.text)
+            if let activeWord {
+                chunk.foregroundColor = idx == activeWord ? accent : (idx < activeWord ? Color.white : Color.white.opacity(0.45))
+            } else {
+                chunk.foregroundColor = Color.white.opacity(0.45)
+            }
+            result.append(chunk)
+            result.append(AttributedString(" "))
+        }
+        return result
+    }
+}
+
 public struct TrackInfoSheetView: View {
     public let track: Track
     public let theme: SnoozyThemeColors
@@ -1133,6 +1307,7 @@ public struct TrackInfoSheetView: View {
                     HStack(spacing: 14) {
                         SnoozyArtworkView(
                             artworkPath: track.artworkPath,
+                            remoteArtworkURL: track.remoteArtworkURL,
                             size: 68,
                             cornerRadius: 14,
                             theme: theme

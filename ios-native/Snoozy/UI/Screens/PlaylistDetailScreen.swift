@@ -136,6 +136,7 @@ public struct PlaylistDetailScreen: View {
                     } else {
                         SnoozyPlaylistCollageView(
                             artworkPaths: tracks.map(\.artworkPath),
+                            remoteArtworkURLs: tracks.map(\.remoteArtworkURL),
                             size: layout.detailHeroArtworkSize,
                             cornerRadius: 20,
                             theme: theme
@@ -266,7 +267,7 @@ public struct PlaylistDetailScreen: View {
                                             },
                                             onPlayNext: { playback.playNext(track) },
                                             onAddToQueue: { playback.addToQueue(track) },
-                                            onToggleFavorite: { repository.toggleFavorite(track.id) }
+                                            onToggleFavorite: { repository.toggleFavorite(track) }
                                         )
                                     }
                                     .background(
@@ -306,12 +307,12 @@ public struct PlaylistDetailScreen: View {
             .padding(.horizontal, layout.horizontalPadding)
             .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
         }
+        .snoozyNoBounce()
         .background(
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)

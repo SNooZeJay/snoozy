@@ -148,4 +148,47 @@ final class AutomixLogicTests: XCTestCase {
             gaplessEnabled: false
         ))
     }
+
+    func testPlanRequiresKnownCurrentDuration() {
+        // Online top songs arrive with duration 0 until the player item
+        // loads. Planning then must not produce an immediate transition.
+        XCTAssertNil(AutomixLogic.plan(
+            repeatMode: .off,
+            queueCount: 3,
+            currentIndex: 0,
+            currentDuration: 0,
+            nextDuration: 200,
+            crossfadeSeconds: 6,
+            gaplessEnabled: false
+        ))
+        XCTAssertNil(AutomixLogic.plan(
+            repeatMode: .off,
+            queueCount: 3,
+            currentIndex: 0,
+            currentDuration: 0,
+            nextDuration: 0,
+            crossfadeSeconds: 0,
+            gaplessEnabled: true
+        ))
+        XCTAssertNil(AutomixLogic.plan(
+            repeatMode: .off,
+            queueCount: 3,
+            currentIndex: 0,
+            currentDuration: .nan,
+            nextDuration: 200,
+            crossfadeSeconds: 6,
+            gaplessEnabled: false
+        ))
+        // Known current duration with unknown next duration still plans.
+        let plan = AutomixLogic.plan(
+            repeatMode: .off,
+            queueCount: 3,
+            currentIndex: 0,
+            currentDuration: 180,
+            nextDuration: 0,
+            crossfadeSeconds: 6,
+            gaplessEnabled: false
+        )
+        XCTAssertEqual(plan?.nextIndex, 1)
+    }
 }

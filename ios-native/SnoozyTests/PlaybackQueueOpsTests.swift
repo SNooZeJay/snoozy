@@ -150,6 +150,48 @@ final class PlaybackQueueOpsTests: XCTestCase {
         )
     }
 
+    func testActiveIndexAfterPlayNextTracksFinalQueue() {
+        // New track inserted after the active track: active index unchanged.
+        let inserted = PlaybackQueueOps.playNextOrder(queue: ["a", "b", "c"], activeIndex: 0, trackId: "x")
+        XCTAssertEqual(
+            PlaybackQueueOps.activeIndexAfterPlayNext(currentIndex: 0, mutation: inserted),
+            inserted.queue.firstIndex(of: "a")
+        )
+
+        // Earlier track relocated to play-next: active track shifts down one.
+        let relocated = PlaybackQueueOps.playNextOrder(queue: ["a", "b", "c", "d"], activeIndex: 2, trackId: "a")
+        XCTAssertEqual(
+            PlaybackQueueOps.activeIndexAfterPlayNext(currentIndex: 2, mutation: relocated),
+            relocated.queue.firstIndex(of: "c")
+        )
+
+        // Later track relocated: active index unchanged.
+        let later = PlaybackQueueOps.playNextOrder(queue: ["a", "b", "c", "d"], activeIndex: 0, trackId: "d")
+        XCTAssertEqual(
+            PlaybackQueueOps.activeIndexAfterPlayNext(currentIndex: 0, mutation: later),
+            later.queue.firstIndex(of: "a")
+        )
+
+        // No-op mutation (track already active) keeps the index.
+        let noop = PlaybackQueueOps.playNextOrder(queue: ["a", "b"], activeIndex: 1, trackId: "b")
+        XCTAssertEqual(
+            PlaybackQueueOps.activeIndexAfterPlayNext(currentIndex: 1, mutation: noop),
+            1
+        )
+    }
+
+    func testActiveIndexAfterMove() {
+        // Moving the active track itself follows it.
+        XCTAssertEqual(PlaybackQueueOps.activeIndexAfterMove(currentIndex: 2, from: 2, to: 0), 0)
+        // Moving an earlier track past the active one shifts it down.
+        XCTAssertEqual(PlaybackQueueOps.activeIndexAfterMove(currentIndex: 2, from: 0, to: 3), 1)
+        // Moving a later track before the active one shifts it up.
+        XCTAssertEqual(PlaybackQueueOps.activeIndexAfterMove(currentIndex: 2, from: 3, to: 1), 3)
+        // Unrelated moves keep the index.
+        XCTAssertEqual(PlaybackQueueOps.activeIndexAfterMove(currentIndex: 2, from: 0, to: 1), 2)
+        XCTAssertEqual(PlaybackQueueOps.activeIndexAfterMove(currentIndex: 2, from: 3, to: 4), 2)
+    }
+
     func testParseFilenameMetadataFallback() {
         let p1 = AudioScanner.parseFilenameMetadata("01 - Daft Punk - Digital Love")
         XCTAssertEqual(p1.trackNumber, 1)

@@ -17,6 +17,7 @@ public final class LibraryRepository: ObservableObject {
     @Published public private(set) var genreNames: [String] = []
     @Published public private(set) var folderNames: [String] = []
     @Published public private(set) var favoriteTracks: [Track] = []
+    @Published public private(set) var downloadedRemoteTracks: [Track] = []
     @Published public private(set) var recentTracks: [Track] = []
     @Published public private(set) var recentlyPlayedAlbums: [Album] = []
     @Published public private(set) var recentlyAddedAlbums: [Album] = []
@@ -59,7 +60,10 @@ public final class LibraryRepository: ObservableObject {
         isScanning = true
         defer { isScanning = false }
 
-        let existingByPath = Dictionary(uniqueKeysWithValues: rawTracks.map { ($0.relativePath, $0) })
+        let existingByPath = Dictionary(
+            rawTracks.map { ($0.relativePath, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         guard let scanned = await AudioScanner.scanDirectory(
             documentsURL: store.documentsURL,
             artworkCacheURL: store.artworkCacheURL,
@@ -82,11 +86,18 @@ public final class LibraryRepository: ObservableObject {
 
         let updated = store.update { state in
             state.scannedTracks = scanned
-            state.recents = state.recents.filter { validIds.contains($0) }
-            state.favoriteTrackIds = state.favoriteTrackIds.filter { validIds.contains($0) }
+            let recentValidIds = validIds.union(state.recentRemoteTracks.map(\.id))
+            state.recents = state.recents.filter { recentValidIds.contains($0) }
+            state.recentRemoteTracks = state.recentRemoteTracks.filter { state.recents.contains($0.id) }
+            let favoriteValidIds = validIds.union(state.favoriteRemoteTracks.map(\.id))
+            state.favoriteTrackIds = state.favoriteTrackIds.filter { favoriteValidIds.contains($0) }
+            state.favoriteRemoteTracks = state.favoriteRemoteTracks.filter { state.favoriteTrackIds.contains($0.id) }
+            let playlistValidIds = validIds.union(state.playlistRemoteTracks.map(\.id))
             for idx in state.playlists.indices {
-                state.playlists[idx].trackIds = state.playlists[idx].trackIds.filter { validIds.contains($0) }
+                state.playlists[idx].trackIds = state.playlists[idx].trackIds.filter { playlistValidIds.contains($0) }
             }
+            let referencedPlaylistIDs = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referencedPlaylistIDs.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -102,6 +113,9 @@ public final class LibraryRepository: ObservableObject {
             state.scannedTracks.removeAll { $0.id == track.id }
             state.recents.removeAll { $0 == track.id }
             state.favoriteTrackIds.removeAll { $0 == track.id }
+            state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+            state.playlistRemoteTracks.removeAll { $0.id == track.id }
+            state.downloadedRemoteTracks.removeAll { $0.id == track.id }
             state.trackOverrides.removeValue(forKey: track.id)
             for idx in state.playlists.indices {
                 state.playlists[idx].trackIds.removeAll { $0 == track.id }
@@ -119,165 +133,6 @@ public final class LibraryRepository: ObservableObject {
         } else {
             bannerMessage = "No supported audio files found in selection."
         }
-    }
-
-    public func seedShowcaseLibraryIfNeeded() async {
-        let seedKey = "snoozy.hasSeededShowcaseLibrary.v1"
-        guard !UserDefaults.standard.bool(forKey: seedKey), rawTracks.isEmpty else { return }
-        UserDefaults.standard.set(true, forKey: seedKey)
-        await createSampleSynthTrack()
-    }
-
-    public func createSampleSynthTrack() async {
-        struct ShowcaseSpec {
-            let fileBase: String
-            let title: String
-            let artist: String
-            let album: String
-            let genre: String
-            let year: String
-            let trackNumber: Int
-            let chords: [Double]
-            let lrc: String
-            let topColor: UIColor
-            let bottomColor: UIColor
-            let accentColor: UIColor
-        }
-
-        let specs: [ShowcaseSpec] = [
-            ShowcaseSpec(
-                fileBase: "Liquid Glass Prelude",
-                title: "Liquid Glass Prelude",
-                artist: "Snoozy Audio Lab",
-                album: "Prismatic Sessions",
-                genre: "Ambient",
-                year: "2026",
-                trackNumber: 1,
-                chords: [220.0, 277.18, 329.63, 415.30, 493.88],
-                lrc: """
-                [ti:Liquid Glass Prelude]
-                [ar:Snoozy Audio Lab]
-                [00:00.20]Welcome to Snoozy on iPhone 13 mini
-                [00:04.20]Optical Liquid Glass refraction in real time
-                [00:08.50]Drop FLAC, MP3, WAV, or M4A songs in the Files app
-                [00:13.00]Pure offline playback with zero subscriptions
-                """,
-                topColor: UIColor(red: 0.04, green: 0.36, blue: 0.28, alpha: 1.0),
-                bottomColor: UIColor(red: 0.02, green: 0.08, blue: 0.12, alpha: 1.0),
-                accentColor: UIColor(red: 0.16, green: 0.88, blue: 0.64, alpha: 1.0)
-            ),
-            ShowcaseSpec(
-                fileBase: "Emerald Refraction",
-                title: "Emerald Refraction",
-                artist: "Snoozy Audio Lab",
-                album: "Prismatic Sessions",
-                genre: "Electronic",
-                year: "2026",
-                trackNumber: 2,
-                chords: [196.0, 246.94, 293.66, 369.99, 440.0],
-                lrc: """
-                [ti:Emerald Refraction]
-                [ar:Snoozy Audio Lab]
-                [00:00.20]Specular highlights glide across floating glass
-                [00:04.50]Swipe horizontally across the bottom pill to switch tabs
-                [00:09.00]Tap the mini-player to open full-screen Now Playing
-                [00:13.00]100% local audio engine built for iOS
-                """,
-                topColor: UIColor(red: 0.06, green: 0.30, blue: 0.44, alpha: 1.0),
-                bottomColor: UIColor(red: 0.02, green: 0.06, blue: 0.14, alpha: 1.0),
-                accentColor: UIColor(red: 0.22, green: 0.78, blue: 0.94, alpha: 1.0)
-            ),
-            ShowcaseSpec(
-                fileBase: "Midnight Obsidian",
-                title: "Midnight Obsidian",
-                artist: "Velvet Horizon",
-                album: "Nocturne Offline",
-                genre: "Chillout",
-                year: "2026",
-                trackNumber: 1,
-                chords: [174.61, 220.0, 261.63, 329.63, 392.0],
-                lrc: """
-                [ti:Midnight Obsidian]
-                [ar:Velvet Horizon]
-                [00:00.20]Deep obsidian contrast for late-night listening
-                [00:04.50]Synced LRC lyrics scroll smoothly with your music
-                [00:09.00]Organize playlists, folders, albums, and favorites
-                [00:13.00]Your personal music collection, always offline
-                """,
-                topColor: UIColor(red: 0.18, green: 0.14, blue: 0.38, alpha: 1.0),
-                bottomColor: UIColor(red: 0.03, green: 0.04, blue: 0.09, alpha: 1.0),
-                accentColor: UIColor(red: 0.48, green: 0.62, blue: 0.96, alpha: 1.0)
-            )
-        ]
-
-        var artworkPathsByFileBase: [String: String] = [:]
-        for spec in specs {
-            let wavURL = store.documentsURL.appendingPathComponent("\(spec.fileBase).wav")
-            if !FileManager.default.fileExists(atPath: wavURL.path) {
-                if let data = Self.generateStereoChordWav(durationSeconds: 17.0, frequencies: spec.chords) {
-                    try? data.write(to: wavURL, options: .atomic)
-                }
-            }
-            let lrcURL = store.documentsURL.appendingPathComponent("\(spec.fileBase).lrc")
-            if !FileManager.default.fileExists(atPath: lrcURL.path) {
-                try? spec.lrc.data(using: .utf8)?.write(to: lrcURL, options: .atomic)
-            }
-            let artURL = store.artworkCacheURL.appendingPathComponent("showcase-\(spec.fileBase.lowercased().replacingOccurrences(of: " ", with: "-")).png")
-            if !FileManager.default.fileExists(atPath: artURL.path) {
-                if let pngData = Self.renderShowcaseCoverPNG(
-                    title: spec.album,
-                    subtitle: spec.artist,
-                    topColor: spec.topColor,
-                    bottomColor: spec.bottomColor,
-                    accentColor: spec.accentColor
-                ) {
-                    try? pngData.write(to: artURL, options: .atomic)
-                }
-            }
-            if FileManager.default.fileExists(atPath: artURL.path) {
-                artworkPathsByFileBase[spec.fileBase] = artURL.path
-            }
-        }
-
-        await scanLibrary()
-
-        let updated = store.update { state in
-            var seededIds: [String] = []
-            for spec in specs {
-                let relPath = "\(spec.fileBase).wav"
-                guard let track = state.scannedTracks.first(where: { $0.relativePath == relPath }) else { continue }
-                seededIds.append(track.id)
-                state.trackOverrides[track.id] = TrackOverride(
-                    trackId: track.id,
-                    title: spec.title,
-                    artist: spec.artist,
-                    album: spec.album,
-                    albumArtist: spec.artist,
-                    genre: spec.genre,
-                    year: spec.year,
-                    trackNumber: spec.trackNumber,
-                    descriptionText: "Snoozy Offline Showcase Track",
-                    artworkPath: artworkPathsByFileBase[spec.fileBase]
-                )
-            }
-            for id in seededIds.reversed() {
-                state.recents = PlaybackQueueOps.pushRecent(current: state.recents, trackId: id)
-            }
-            if let firstId = seededIds.first, !state.favoriteTrackIds.contains(firstId) {
-                state.favoriteTrackIds.insert(firstId, at: 0)
-            }
-            if state.playlists.isEmpty, !seededIds.isEmpty {
-                state.playlists.append(
-                    Playlist(
-                        id: "playlist-showcase-liquid-glass",
-                        name: "Liquid Glass Sessions",
-                        trackIds: seededIds,
-                        createdAt: Int64(Date().timeIntervalSince1970 * 1000)
-                    )
-                )
-            }
-        }
-        applyPersistedState(updated)
     }
 
     public func searchLibrary(query: String) -> LibrarySearchResults {
@@ -520,8 +375,28 @@ public final class LibraryRepository: ObservableObject {
         let updated = store.update { state in
             if let idx = state.favoriteTrackIds.firstIndex(of: trackId) {
                 state.favoriteTrackIds.remove(at: idx)
+                state.favoriteRemoteTracks.removeAll { $0.id == trackId }
             } else {
                 state.favoriteTrackIds.insert(trackId, at: 0)
+            }
+        }
+        applyPersistedState(updated)
+    }
+
+    /// Track-aware favorite toggle. Remote tracks carry no local library
+    /// entry, so a snapshot is persisted alongside the ID or the favorite
+    /// would vanish on the next scan prune and never appear in Favorites.
+    public func toggleFavorite(_ track: Track) {
+        let updated = store.update { state in
+            if let idx = state.favoriteTrackIds.firstIndex(of: track.id) {
+                state.favoriteTrackIds.remove(at: idx)
+                state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+            } else {
+                state.favoriteTrackIds.insert(track.id, at: 0)
+                if track.isRemote {
+                    state.favoriteRemoteTracks.removeAll { $0.id == track.id }
+                    state.favoriteRemoteTracks.insert(track, at: 0)
+                }
             }
         }
         applyPersistedState(updated)
@@ -575,10 +450,28 @@ public final class LibraryRepository: ObservableObject {
         applyPersistedState(updated)
     }
 
+    /// Track-aware playlist add. Remote tracks persist as snapshots so the
+    /// playlist survives relaunch and rescans, matching Favorites/Recents.
+    public func addToPlaylist(playlistId: String, track: Track) {
+        let updated = store.update { state in
+            guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+            if !state.playlists[idx].trackIds.contains(track.id) {
+                state.playlists[idx].trackIds.append(track.id)
+            }
+            if track.isRemote {
+                state.playlistRemoteTracks.removeAll { $0.id == track.id }
+                state.playlistRemoteTracks.append(track)
+            }
+        }
+        applyPersistedState(updated)
+    }
+
     public func removeFromPlaylist(playlistId: String, trackId: String) {
         let updated = store.update { state in
             guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
             state.playlists[idx].trackIds.removeAll { $0 == trackId }
+            let referenced = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referenced.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -640,6 +533,8 @@ public final class LibraryRepository: ObservableObject {
         let updated = store.update { state in
             guard let idx = state.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
             state.playlists[idx].trackIds.removeAll { trackIds.contains($0) }
+            let referenced = Set(state.playlists.flatMap(\.trackIds))
+            state.playlistRemoteTracks.removeAll { !referenced.contains($0.id) }
         }
         applyPersistedState(updated)
     }
@@ -726,10 +621,16 @@ public final class LibraryRepository: ObservableObject {
             $0.artist.caseInsensitiveCompare(name) == .orderedSame
                 || ($0.albumArtist ?? "").caseInsensitiveCompare(name) == .orderedSame
         }
-        let memberById = Dictionary(uniqueKeysWithValues: memberTracks.map { ($0.id, $0) })
-        let albumKeyMap = Dictionary(uniqueKeysWithValues: albums
-            .filter { $0.artist.caseInsensitiveCompare(name) == .orderedSame }
-            .map { ($0.id, Self.albumKey(title: $0.title, artist: trimmed)) })
+        let memberById = Dictionary(
+            memberTracks.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let albumKeyMap = Dictionary(
+            albums
+                .filter { $0.artist.caseInsensitiveCompare(name) == .orderedSame }
+                .map { ($0.id, Self.albumKey(title: $0.title, artist: trimmed)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let updated = store.update { state in
             for (id, track) in memberById {
@@ -803,6 +704,85 @@ public final class LibraryRepository: ObservableObject {
             state.recents = PlaybackQueueOps.pushRecent(current: state.recents, trackId: trackId)
         }
         applyPersistedState(updated)
+    }
+
+    /// Track-aware recent recording. Remote tracks have no local entry, so
+    /// a snapshot is persisted or the recent would vanish on the next scan.
+    public func recordRecent(_ track: Track) {
+        let updated = store.update { state in
+            state.recents = PlaybackQueueOps.pushRecent(current: state.recents, trackId: track.id)
+            if track.isRemote {
+                state.recentRemoteTracks.removeAll { $0.id == track.id }
+                state.recentRemoteTracks.insert(track, at: 0)
+                if state.recentRemoteTracks.count > 30 {
+                    state.recentRemoteTracks = Array(state.recentRemoteTracks.prefix(30))
+                }
+            }
+            state.recentRemoteTracks = state.recentRemoteTracks.filter { state.recents.contains($0.id) }
+        }
+        applyPersistedState(updated)
+    }
+
+    /// Persists a downloaded remote track snapshot so the Downloads tab can
+    /// list and play it offline after relaunch. The tab verifies the cache
+    /// file still exists before listing.
+    public func recordDownloadedTrack(_ track: Track) {
+        guard track.isRemote else { return }
+        let updated = store.update { state in
+            state.downloadedRemoteTracks.removeAll { $0.id == track.id }
+            state.downloadedRemoteTracks.insert(track, at: 0)
+            if state.downloadedRemoteTracks.count > 200 {
+                state.downloadedRemoteTracks = Array(state.downloadedRemoteTracks.prefix(200))
+            }
+        }
+        applyPersistedState(updated)
+    }
+
+    public func forgetDownloadedTrack(_ trackId: String) {
+        let updated = store.update { state in
+            state.downloadedRemoteTracks.removeAll { $0.id == trackId }
+        }
+        applyPersistedState(updated)
+    }
+
+    /// Builds a portable transfer of playlists, favorites, and downloads.
+    public func exportLibraryTransfer() -> LibraryTransfer {
+        LibraryTransfer(
+            exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            playlists: playlists.map { playlist in
+                LibraryTransferPlaylist(
+                    name: playlist.name,
+                    tracks: playlist.trackIds.compactMap { tracksById[$0] }
+                )
+            },
+            favorites: favoriteTracks,
+            downloaded: downloadedRemoteTracks
+        )
+    }
+
+    /// Merges a transfer into the library: new playlists are created,
+    /// missing favorites are added, and download records are restored.
+    @discardableResult
+    public func importLibraryTransfer(_ transfer: LibraryTransfer) -> (playlists: Int, favorites: Int, downloads: Int) {
+        var playlistCount = 0
+        for item in transfer.playlists
+        where !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let playlistID = createPlaylist(name: item.name) else { continue }
+            for track in item.tracks {
+                addToPlaylist(playlistId: playlistID, track: track)
+            }
+            playlistCount += 1
+        }
+        var favoriteCount = 0
+        for track in transfer.favorites where !isFavorite(track.id) {
+            toggleFavorite(track)
+            favoriteCount += 1
+        }
+        for track in transfer.downloaded {
+            recordDownloadedTrack(track)
+        }
+        bannerMessage = "Imported \(playlistCount) playlist(s), \(favoriteCount) favorite(s), \(transfer.downloaded.count) download record(s)."
+        return (playlistCount, favoriteCount, transfer.downloaded.count)
     }
 
     public func recordPlay(trackId: String, durationListenedMs: Int64) {
@@ -922,7 +902,10 @@ public final class LibraryRepository: ObservableObject {
         self.playlistListSort = state.playlistListSort
         self.preferences = state.preferences
 
-        var resolvedTracks = state.scannedTracks.map { raw -> Track in
+        // Overrides apply to scanned tracks and remote snapshots alike, so a
+        // metadata edit on a streamed track sticks in Favorites, Recents,
+        // playlists, and Downloads instead of silently reverting on relaunch.
+        let applyingOverrides: (Track) -> Track = { raw in
             guard let ov = state.trackOverrides[raw.id] else { return raw }
             var copy = raw
             if let t = ov.title, !t.isEmpty { copy.title = t }
@@ -938,10 +921,20 @@ public final class LibraryRepository: ObservableObject {
             if let art = ov.artworkPath, !art.isEmpty { copy.artworkPath = art }
             return copy
         }
+        var resolvedTracks = state.scannedTracks.map(applyingOverrides)
         resolvedTracks = AudioScanner.propagateSharedFolderArtworkAndCompilations(resolvedTracks)
         self.tracks = resolvedTracks
-        let byId = Dictionary(uniqueKeysWithValues: resolvedTracks.map { ($0.id, $0) })
-        self.tracksById = byId
+        let byId = Dictionary(
+            resolvedTracks.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // Playlist detail resolves through tracksById, so remote playlist
+        // snapshots join the published lookup without entering sortedSongs.
+        var mergedById = byId
+        for snapshot in state.playlistRemoteTracks.map(applyingOverrides) where mergedById[snapshot.id] == nil {
+            mergedById[snapshot.id] = snapshot
+        }
+        self.tracksById = mergedById
 
         let builtAlbums = Self.buildAlbums(from: resolvedTracks, overrides: state.albumOverrides)
         self.albums = builtAlbums
@@ -960,19 +953,49 @@ public final class LibraryRepository: ObservableObject {
         self.folderNames = foldersSet.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
 
         let favSet = Set(state.favoriteTrackIds)
-        self.favoriteTracks = self.sortedSongs.filter { favSet.contains($0.id) }
+        let localFavorites = self.sortedSongs.filter { favSet.contains($0.id) }
+        let localFavoriteIDs = Set(localFavorites.map(\.id))
+        let remoteFavorites = state.favoriteRemoteTracks.map(applyingOverrides).filter {
+            favSet.contains($0.id) && !localFavoriteIDs.contains($0.id)
+        }
+        self.favoriteTracks = localFavorites + remoteFavorites
 
-        let resolvedRecents = Array(state.recents.compactMap { byId[$0] }.prefix(12))
+        var seenDownloadIDs = Set<String>()
+        self.downloadedRemoteTracks = state.downloadedRemoteTracks.map(applyingOverrides).filter {
+            seenDownloadIDs.insert($0.id).inserted
+        }
+
+        let recentSnapshotsById = Dictionary(state.recentRemoteTracks.map(applyingOverrides).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolvedRecents = Array(state.recents.compactMap { byId[$0] ?? recentSnapshotsById[$0] }.prefix(12))
         self.recentTracks = resolvedRecents
 
-        let albumsByKey = Dictionary(uniqueKeysWithValues: builtAlbums.map { ($0.id, $0) })
+        let albumsByKey = Dictionary(
+            builtAlbums.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var seenAlbumKeys = Set<String>()
         var recentAlb: [Album] = []
         for track in resolvedRecents {
             let key = track.albumKey
-            if !seenAlbumKeys.contains(key), let album = albumsByKey[key] {
-                seenAlbumKeys.insert(key)
+            guard !seenAlbumKeys.contains(key) else { continue }
+            seenAlbumKeys.insert(key)
+            if let album = albumsByKey[key] {
                 recentAlb.append(album)
+            } else if !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Remote recents have no local album entry; synthesize one
+                // from the snapshot so artwork and navigation survive.
+                recentAlb.append(
+                    Album(
+                        id: key,
+                        title: track.album,
+                        artist: track.artist,
+                        artworkPath: track.artworkPath,
+                        artworkURLString: track.artworkURLString,
+                        trackIds: [track.id],
+                        duration: track.duration,
+                        addedAt: track.addedAt
+                    )
+                )
             }
         }
         self.recentlyPlayedAlbums = Array(recentAlb.prefix(10))
@@ -1017,6 +1040,7 @@ public final class LibraryRepository: ObservableObject {
                 ? ov!.artist!
                 : (first.albumArtist?.isEmpty == false ? first.albumArtist! : first.artist)
             let artwork = ov?.artworkPath ?? sortedGroup.compactMap(\.artworkPath).first
+            let artworkURLString = sortedGroup.compactMap(\.artworkURLString).first
             let year = ov?.year?.isEmpty == false ? ov!.year! : sortedGroup.compactMap(\.year).first
             let totalDuration = sortedGroup.reduce(0.0) { $0 + $1.duration }
             let addedAt = sortedGroup.map(\.addedAt).max() ?? 0
@@ -1028,6 +1052,7 @@ public final class LibraryRepository: ObservableObject {
                     year: year,
                     descriptionText: ov?.descriptionText,
                     artworkPath: artwork,
+                    artworkURLString: artworkURLString,
                     trackIds: sortedGroup.map(\.id),
                     duration: totalDuration,
                     addedAt: addedAt
@@ -1037,158 +1062,4 @@ public final class LibraryRepository: ObservableObject {
         return built.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
-    private static func generateStereoChordWav(
-        durationSeconds: Double,
-        frequencies: [Double] = [220.0, 277.18, 329.63, 415.30, 493.88]
-    ) -> Data? {
-        let sampleRate = 44_100
-        let totalSamples = Int(durationSeconds * Double(sampleRate))
-        let numChannels: UInt16 = 2
-        let bitsPerSample: UInt16 = 16
-        let byteRate = UInt32(sampleRate * Int(numChannels) * Int(bitsPerSample / 8))
-        let blockAlign: UInt16 = numChannels * (bitsPerSample / 8)
-        let dataSize = UInt32(totalSamples * Int(blockAlign))
-
-        var data = Data(capacity: 44 + Int(dataSize))
-        data.append("RIFF".data(using: .ascii)!)
-        var chunkSize = UInt32(36 + dataSize).littleEndian
-        data.append(Data(bytes: &chunkSize, count: 4))
-        data.append("WAVE".data(using: .ascii)!)
-        data.append("fmt ".data(using: .ascii)!)
-        var subchunk1Size = UInt32(16).littleEndian
-        data.append(Data(bytes: &subchunk1Size, count: 4))
-        var audioFormat = UInt16(1).littleEndian
-        data.append(Data(bytes: &audioFormat, count: 2))
-        var channelsLE = numChannels.littleEndian
-        data.append(Data(bytes: &channelsLE, count: 2))
-        var sampleRateLE = UInt32(sampleRate).littleEndian
-        data.append(Data(bytes: &sampleRateLE, count: 4))
-        var byteRateLE = byteRate.littleEndian
-        data.append(Data(bytes: &byteRateLE, count: 4))
-        var blockAlignLE = blockAlign.littleEndian
-        data.append(Data(bytes: &blockAlignLE, count: 2))
-        var bitsLE = bitsPerSample.littleEndian
-        data.append(Data(bytes: &bitsLE, count: 2))
-        data.append("data".data(using: .ascii)!)
-        var dataSizeLE = dataSize.littleEndian
-        data.append(Data(bytes: &dataSizeLE, count: 4))
-
-        let freqs = frequencies.isEmpty ? [220.0, 277.18, 329.63, 415.30, 493.88] : frequencies
-        var pcm = [Int16](repeating: 0, count: totalSamples * 2)
-        for i in 0..<totalSamples {
-            let t = Double(i) / Double(sampleRate)
-            let fadeIn = min(1.0, t / 1.2)
-            let fadeOut = min(1.0, max(0.0, (durationSeconds - t) / 1.8))
-            let env = fadeIn * fadeOut * 0.16
-            let lfo = 0.85 + 0.15 * sin(2.0 * .pi * 0.25 * t)
-
-            var left = 0.0
-            var right = 0.0
-            for (idx, f) in freqs.enumerated() {
-                let detune = Double(idx - 2) * 0.35
-                left += sin(2.0 * .pi * (f - detune) * t)
-                right += sin(2.0 * .pi * (f + detune) * t + 0.4)
-            }
-            let sampleL = Int16(clamping: Int(left * env * lfo * Double(Int16.max)))
-            let sampleR = Int16(clamping: Int(right * env * lfo * Double(Int16.max)))
-            pcm[i * 2] = sampleL.littleEndian
-            pcm[i * 2 + 1] = sampleR.littleEndian
-        }
-        pcm.withUnsafeBytePointer { ptr in
-            data.append(ptr)
-        }
-        return data
-    }
-
-    private static func renderShowcaseCoverPNG(
-        title: String,
-        subtitle: String,
-        topColor: UIColor,
-        bottomColor: UIColor,
-        accentColor: UIColor
-    ) -> Data? {
-        let size = CGSize(width: 512, height: 512)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1.0
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let image = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let rect = CGRect(origin: .zero, size: size)
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-
-            if let bgGrad = CGGradient(
-                colorsSpace: colorSpace,
-                colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
-                locations: [0.0, 1.0]
-            ) {
-                cg.drawLinearGradient(
-                    bgGrad,
-                    start: CGPoint(x: 0, y: 0),
-                    end: CGPoint(x: size.width, y: size.height),
-                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-                )
-            }
-
-            if let orbGrad = CGGradient(
-                colorsSpace: colorSpace,
-                colors: [accentColor.withAlphaComponent(0.45).cgColor, accentColor.withAlphaComponent(0.0).cgColor] as CFArray,
-                locations: [0.0, 1.0]
-            ) {
-                cg.drawRadialGradient(
-                    orbGrad,
-                    startCenter: CGPoint(x: size.width * 0.72, y: size.height * 0.28),
-                    startRadius: 10,
-                    endCenter: CGPoint(x: size.width * 0.72, y: size.height * 0.28),
-                    endRadius: size.width * 0.62,
-                    options: []
-                )
-            }
-
-            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.14).cgColor)
-            cg.setLineWidth(1.5)
-            cg.strokeEllipse(in: CGRect(x: 76, y: 54, width: 360, height: 360))
-            cg.strokeEllipse(in: CGRect(x: 116, y: 94, width: 280, height: 280))
-
-            if let brand = SnoozyBrandAssetLoader.loadBrandLogoImage() {
-                let logoRect = CGRect(x: 156, y: 110, width: 200, height: 200)
-                let clipPath = UIBezierPath(roundedRect: logoRect, cornerRadius: 46)
-                cg.saveGState()
-                clipPath.addClip()
-                brand.draw(in: logoRect)
-                cg.restoreGState()
-            }
-
-            let titleFont = UIFont(name: "BricolageGrotesque-SemiBold", size: 30) ?? UIFont.systemFont(ofSize: 30, weight: .bold)
-            let subFont = UIFont(name: "AtkinsonHyperlegible-Bold", size: 17) ?? UIFont.systemFont(ofSize: 17, weight: .semibold)
-
-            let titleStyle = NSMutableParagraphStyle()
-            titleStyle.alignment = .left
-
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: titleFont,
-                .foregroundColor: UIColor.white,
-                .paragraphStyle: titleStyle
-            ]
-            let subAttrs: [NSAttributedString.Key: Any] = [
-                .font: subFont,
-                .foregroundColor: accentColor,
-                .paragraphStyle: titleStyle
-            ]
-
-            (subtitle.uppercased() as NSString).draw(in: CGRect(x: 36, y: 392, width: rect.width - 72, height: 26), withAttributes: subAttrs)
-            (title as NSString).draw(in: CGRect(x: 36, y: 420, width: rect.width - 72, height: 48), withAttributes: titleAttrs)
-        }
-        return image.pngData()
-    }
-}
-
-private extension Array where Element == Int16 {
-    func withUnsafeBytePointer(_ body: (UnsafeBufferPointer<UInt8>) -> Void) {
-        self.withUnsafeBytes { rawBuffer in
-            if let base = rawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) {
-                body(UnsafeBufferPointer(start: base, count: rawBuffer.count))
-            }
-        }
-    }
 }

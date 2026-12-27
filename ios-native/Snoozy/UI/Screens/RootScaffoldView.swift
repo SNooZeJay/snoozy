@@ -70,11 +70,14 @@ public enum NavigationDestination: Hashable {
     case genre(String)
     case playlist(String)
     case folder(String)
+    case onlineAlbum(OnlineAlbum)
+    case onlinePlaylist(OnlinePlaylistRef)
 }
 
 public struct RootScaffoldView: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     @Environment(\.colorScheme) private var systemColorScheme
     @Namespace private var artworkNamespace
 
@@ -103,9 +106,10 @@ public struct RootScaffoldView: View {
             || showFolderImporter
     }
 
-    public init(repository: LibraryRepository, playback: PlaybackController) {
+    public init(repository: LibraryRepository, playback: PlaybackController, streaming: StreamingService) {
         self.repository = repository
         self.playback = playback
+        self.streaming = streaming
     }
 
     private var isDarkEffective: Bool {
@@ -135,8 +139,7 @@ public struct RootScaffoldView: View {
                 LiquidAuraBackgroundView(
                     theme: theme,
                     palette: playback.activePalette,
-                    preferences: repository.preferences,
-                    audioLevels: playback.audioLevels
+                    preferences: repository.preferences
                 )
 
                 NavigationStack(path: $navPath) {
@@ -157,8 +160,12 @@ public struct RootScaffoldView: View {
                                     artistName: name,
                                     repository: repository,
                                     playback: playback,
+                                    streaming: streaming,
                                     theme: theme,
                                     onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
+                                    onOpenOnlineAlbum: { navPath.append(NavigationDestination.onlineAlbum($0)) },
+                                    onOpenOnlinePlaylist: { navPath.append(NavigationDestination.onlinePlaylist($0)) },
+                                    onOpenRelatedArtist: { navPath.append(NavigationDestination.artist($0)) },
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )
                             case .genre(let genre):
@@ -182,6 +189,23 @@ public struct RootScaffoldView: View {
                                     folderName: folderName,
                                     repository: repository,
                                     playback: playback,
+                                    theme: theme,
+                                    onSelectTrackForMenu: { menuTrack = $0 }
+                                )
+                            case .onlineAlbum(let album):
+                                OnlineAlbumDetailScreen(
+                                    album: album,
+                                    repository: repository,
+                                    playback: playback,
+                                    theme: theme,
+                                    onSelectTrackForMenu: { menuTrack = $0 }
+                                )
+                            case .onlinePlaylist(let playlist):
+                                OnlinePlaylistDetailScreen(
+                                    playlist: playlist,
+                                    repository: repository,
+                                    playback: playback,
+                                    streaming: streaming,
                                     theme: theme,
                                     onSelectTrackForMenu: { menuTrack = $0 }
                                 )
@@ -233,6 +257,10 @@ public struct RootScaffoldView: View {
                 horizontalScrollZones = frames
             }
             .environment(\.snoozyLayout, layout)
+            .environment(
+                \.snoozyDownloadedTrackIDs,
+                Set(repository.downloadedRemoteTracks.map(\.id))
+            )
         }
         .tint(theme.accent)
         .fullScreenCover(isPresented: $showFullPlayer) {
@@ -247,6 +275,9 @@ public struct RootScaffoldView: View {
                 },
                 onOpenAlbum: { albumKey in
                     navPath.append(NavigationDestination.album(albumKey))
+                },
+                onDownloadForOffline: { track in
+                    await streaming.downloadForOffline(track)
                 }
             )
         }
@@ -259,8 +290,9 @@ public struct RootScaffoldView: View {
                 onPlayNext: { playback.playNext(track) },
                 onAddToQueue: { playback.addToQueue(track) },
                 onAddToPlaylist: { playlistTargetTrack = track },
-                onToggleFavorite: { repository.toggleFavorite(track.id) },
+                onToggleFavorite: { repository.toggleFavorite(track) },
                 onEditMetadata: { metadataTargetTrack = track },
+                onDownloadOffline: { Task { await streaming.downloadForOffline(track) } },
                 onDeleteTrack: { repository.deleteTrack(track) }
             )
         }
@@ -316,6 +348,7 @@ public struct RootScaffoldView: View {
             LibraryScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 selectedTab: $selectedLibraryTab,
                 theme: theme,
                 onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
@@ -330,6 +363,7 @@ public struct RootScaffoldView: View {
             SearchScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 theme: theme,
                 onOpenAlbum: { navPath.append(NavigationDestination.album($0)) },
                 onOpenArtist: { navPath.append(NavigationDestination.artist($0)) },
@@ -347,6 +381,7 @@ public struct RootScaffoldView: View {
             SettingsScreen(
                 repository: repository,
                 playback: playback,
+                streaming: streaming,
                 theme: theme,
                 onImportFiles: { showFileImporter = true },
                 onImportFolder: { showFolderImporter = true }
@@ -381,7 +416,7 @@ public struct RootScaffoldView: View {
                             artworkNamespace: artworkNamespace,
                             onOpenPlayer: { showFullPlayer = true },
                             onTogglePlay: { playback.togglePlayback() },
-                            onToggleFavorite: { repository.toggleFavorite(active.id) },
+                            onToggleFavorite: { repository.toggleFavorite(active) },
                             onNext: { playback.next() },
                             onPrevious: { playback.previous() }
                         )
@@ -408,7 +443,7 @@ public struct RootScaffoldView: View {
                             artworkNamespace: artworkNamespace,
                             onOpenPlayer: { showFullPlayer = true },
                             onTogglePlay: { playback.togglePlayback() },
-                            onToggleFavorite: { repository.toggleFavorite(active.id) },
+                            onToggleFavorite: { repository.toggleFavorite(active) },
                             onNext: { playback.next() },
                             onPrevious: { playback.previous() }
                         )
@@ -480,12 +515,17 @@ public struct RootScaffoldView: View {
                         Button {
                             selectTabWithSpring(tab)
                         } label: {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 19, weight: isFocused ? .bold : .medium))
-                                .scaleEffect(1.0 + CGFloat(proximity) * 0.10)
-                                .foregroundStyle(isFocused ? theme.accentInk : theme.ink.opacity(0.64 + 0.28 * proximity))
-                                .frame(width: slotWidth, height: pillHeight)
-                                .contentShape(Rectangle())
+                            VStack(spacing: 2) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 17, weight: isFocused ? .bold : .medium))
+                                Text(tab.label)
+                                    .font(SnoozyTypography.caption(9, bold: isFocused))
+                                    .lineLimit(1)
+                            }
+                            .scaleEffect(1.0 + CGFloat(proximity) * 0.06)
+                            .foregroundStyle(isFocused ? theme.accentInk : theme.ink.opacity(0.60 + 0.28 * proximity))
+                            .frame(width: slotWidth, height: pillHeight)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(tab.label)
@@ -562,9 +602,9 @@ public struct RootScaffoldView: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(theme.isDark ? 0.42 : 0.68),
-                            Color.white.opacity(theme.isDark ? 0.08 : 0.18),
-                            Color.white.opacity(theme.isDark ? 0.20 : 0.36)
+                            Color.white.opacity(theme.isDark ? 0.24 : 0.40),
+                            Color.white.opacity(theme.isDark ? 0.05 : 0.10),
+                            Color.white.opacity(theme.isDark ? 0.12 : 0.20)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -573,8 +613,7 @@ public struct RootScaffoldView: View {
                 )
                 .allowsHitTesting(false)
         )
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.38 : 0.15), radius: 18, x: 0, y: 8)
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.20 : 0.08), radius: 5, x: 0, y: 2)
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.12), radius: 16, x: 0, y: 7)
     }
 
     private func glidingIndicatorCapsule(width: CGFloat, height: CGFloat) -> some View {

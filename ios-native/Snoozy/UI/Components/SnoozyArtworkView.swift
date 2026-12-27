@@ -288,6 +288,7 @@ public struct SnoozySoundWaveView: View {
 
 public struct SnoozyArtworkView: View {
     public let artworkPath: String?
+    public let remoteArtworkURL: URL?
     public let size: CGFloat?
     public let cornerRadius: CGFloat
     public let theme: SnoozyThemeColors
@@ -295,12 +296,14 @@ public struct SnoozyArtworkView: View {
 
     public init(
         artworkPath: String?,
+        remoteArtworkURL: URL? = nil,
         size: CGFloat? = 48,
         cornerRadius: CGFloat = 14,
         theme: SnoozyThemeColors,
         placeholderSymbol: String = "music.note"
     ) {
         self.artworkPath = artworkPath
+        self.remoteArtworkURL = remoteArtworkURL
         self.size = size
         self.cornerRadius = cornerRadius
         self.theme = theme
@@ -317,36 +320,28 @@ public struct SnoozyArtworkView: View {
                     .interpolation(.high)
                     .antialiased(true)
                     .scaledToFill()
-            } else if placeholderSymbol == "music.note", let brandImage = SnoozyBrandAssetLoader.loadBrandLogoImage() {
-                Image(uiImage: brandImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.01, green: 0.04, blue: 0.08),
-                            Color(red: 0.04, green: 0.20, blue: 0.16),
-                            Color(red: 0.10, green: 0.42, blue: 0.32)
-                        ],
-                        startPoint: .bottomLeading,
-                        endPoint: .topTrailing
-                    )
-                    Image(systemName: placeholderSymbol)
-                        .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [
-                                    theme.accentInk,
-                                    theme.accent
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+            } else if let remoteArtworkURL {
+                AsyncImage(
+                    url: remoteArtworkURL,
+                    transaction: Transaction(animation: .easeOut(duration: 0.18))
+                ) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .interpolation(.high)
+                            .antialiased(true)
+                            .scaledToFill()
+                    case .empty:
+                        loadingPlaceholder
+                    case .failure:
+                        staticPlaceholder
+                    @unknown default:
+                        staticPlaceholder
+                    }
                 }
+            } else {
+                staticPlaceholder
             }
         }
         .frame(width: size, height: size)
@@ -365,53 +360,209 @@ public struct SnoozyArtworkView: View {
             )
         )
     }
+
+    /// Shimmer only while a remote image is actually loading. Missing or
+    /// failed artwork stays static: an endless shimmer reads as "still
+    /// loading" forever.
+    private var loadingPlaceholder: some View {
+        SnoozySkeletonArtwork(size: size ?? 48, cornerRadius: cornerRadius, theme: theme)
+    }
+
+    private var staticPlaceholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.01, green: 0.04, blue: 0.08),
+                    Color(red: 0.04, green: 0.20, blue: 0.16),
+                    Color(red: 0.10, green: 0.42, blue: 0.32)
+                ],
+                startPoint: .bottomLeading,
+                endPoint: .topTrailing
+            )
+            Image(systemName: placeholderSymbol)
+                .font(.system(size: (size ?? 120) * 0.40, weight: .bold))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            theme.accentInk,
+                            theme.accent
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        }
+    }
 }
 
-public struct SnoozyPlaylistCollageView: View {
-    public let artworkPaths: [String?]
+/// Pulsing shimmer placeholder shown while artwork loads (or when a track
+/// has none yet). Honors Reduce Motion by rendering a static surface.
+public struct SnoozySkeletonArtwork: View {
     public let size: CGFloat
     public let cornerRadius: CGFloat
     public let theme: SnoozyThemeColors
 
-    public init(
-        artworkPaths: [String?],
-        size: CGFloat = 48,
-        cornerRadius: CGFloat = 14,
-        theme: SnoozyThemeColors
-    ) {
-        self.artworkPaths = artworkPaths
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAnimating: Bool = false
+
+    public init(size: CGFloat, cornerRadius: CGFloat = 14, theme: SnoozyThemeColors) {
         self.size = size
         self.cornerRadius = cornerRadius
         self.theme = theme
     }
 
     public var body: some View {
-        let distinct = Array(artworkPaths.compactMap { $0 }.prefix(4))
-        if distinct.count < 4 {
-            SnoozyArtworkView(
-                artworkPath: distinct.first,
-                size: size,
-                cornerRadius: cornerRadius,
-                theme: theme
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
+            .fill(theme.surface)
+            .overlay(
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            Color.white.opacity(theme.isDark ? 0.10 : 0.35),
+                            Color.clear
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: max(1, width * 0.6))
+                    .offset(x: isAnimating && !reduceMotion ? width * 0.9 : -width * 0.6)
+                }
             )
-        } else {
-            let cell = (size - 2) / 2
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
-                    SnoozyArtworkView(artworkPath: distinct[0], size: cell, cornerRadius: 4, theme: theme)
-                    SnoozyArtworkView(artworkPath: distinct[1], size: cell, cornerRadius: 4, theme: theme)
-                }
-                HStack(spacing: 2) {
-                    SnoozyArtworkView(artworkPath: distinct[2], size: cell, cornerRadius: 4, theme: theme)
-                    SnoozyArtworkView(artworkPath: distinct[3], size: cell, cornerRadius: 4, theme: theme)
-                }
-            }
-            .frame(width: size, height: size)
             .clipShape(shape)
             .overlay(
-                shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                shape.strokeBorder(
+                    Color.white.opacity(theme.isDark ? 0.08 : 0.22),
+                    lineWidth: 0.8
+                )
             )
+            .accessibilityHidden(true)
+            .onAppear {
+                guard !isAnimating else { return }
+                withAnimation(.linear(duration: 1.15).repeatForever(autoreverses: false)) {
+                    isAnimating = true
+                }
+            }
+    }
+}
+
+/// Skeleton track rows used while a song list loads.
+public struct SnoozySkeletonRowsView: View {
+    public let theme: SnoozyThemeColors
+    public let count: Int
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAnimating: Bool = false
+
+    public init(theme: SnoozyThemeColors, count: Int = 3) {
+        self.theme = theme
+        self.count = count
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(spacing: 12) {
+                    SnoozySkeletonArtwork(size: 48, cornerRadius: 10, theme: theme)
+                    VStack(alignment: .leading, spacing: 8) {
+                        bar(widthFraction: index == 1 ? 0.62 : 0.78)
+                        bar(widthFraction: index == 1 ? 0.42 : 0.52)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .accessibilityHidden(true)
+            }
+        }
+        .onAppear {
+            guard !isAnimating else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                isAnimating = true
+            }
+        }
+    }
+
+    private func bar(widthFraction: CGFloat) -> some View {
+        GeometryReader { proxy in
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(theme.surface)
+                .frame(width: proxy.size.width * widthFraction, height: 12)
+        }
+        .frame(height: 12)
+        .opacity(reduceMotion ? 0.85 : (isAnimating ? 0.55 : 0.85))
+    }
+}
+
+public struct SnoozyPlaylistCollageView: View {
+    public let artworkPaths: [String?]
+    /// Remote covers aligned by index with `artworkPaths`, so online tracks
+    /// in a playlist contribute their real artwork instead of a placeholder.
+    public let remoteArtworkURLs: [URL?]
+    public let size: CGFloat
+    public let cornerRadius: CGFloat
+    public let theme: SnoozyThemeColors
+
+    public init(
+        artworkPaths: [String?],
+        remoteArtworkURLs: [URL?] = [],
+        size: CGFloat = 48,
+        cornerRadius: CGFloat = 14,
+        theme: SnoozyThemeColors
+    ) {
+        self.artworkPaths = artworkPaths
+        self.remoteArtworkURLs = remoteArtworkURLs
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.theme = theme
+    }
+
+    private var shownPairs: [(path: String?, url: URL?)] {
+        let count = max(artworkPaths.count, remoteArtworkURLs.count)
+        var pairs: [(path: String?, url: URL?)] = []
+        for index in 0..<count {
+            let path = index < artworkPaths.count ? artworkPaths[index] : nil
+            let url = index < remoteArtworkURLs.count ? remoteArtworkURLs[index] : nil
+            if path != nil || url != nil {
+                pairs.append((path: path, url: url))
+            }
+        }
+        return Array(pairs.prefix(4))
+    }
+
+    public var body: some View {
+        let shown = shownPairs
+
+        Group {
+            if shown.count < 4 {
+                SnoozyArtworkView(
+                    artworkPath: shown.first?.path,
+                    remoteArtworkURL: shown.first?.url,
+                    size: size,
+                    cornerRadius: cornerRadius,
+                    theme: theme
+                )
+            } else {
+                let cell = (size - 2) / 2
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                VStack(spacing: 2) {
+                    HStack(spacing: 2) {
+                        SnoozyArtworkView(artworkPath: shown[0].path, remoteArtworkURL: shown[0].url, size: cell, cornerRadius: 4, theme: theme)
+                        SnoozyArtworkView(artworkPath: shown[1].path, remoteArtworkURL: shown[1].url, size: cell, cornerRadius: 4, theme: theme)
+                    }
+                    HStack(spacing: 2) {
+                        SnoozyArtworkView(artworkPath: shown[2].path, remoteArtworkURL: shown[2].url, size: cell, cornerRadius: 4, theme: theme)
+                        SnoozyArtworkView(artworkPath: shown[3].path, remoteArtworkURL: shown[3].url, size: cell, cornerRadius: 4, theme: theme)
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                )
+            }
         }
     }
 }

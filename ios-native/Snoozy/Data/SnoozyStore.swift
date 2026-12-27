@@ -5,6 +5,18 @@ public struct PersistedAppState: Codable, Sendable {
     public var playlists: [Playlist]
     public var recents: [String]
     public var favoriteTrackIds: [String]
+    /// Snapshots of favorited remote tracks. Remote tracks have no local
+    /// library entry, so the ID list alone cannot rebuild Favorites.
+    public var favoriteRemoteTracks: [Track]
+    /// Snapshots of recent remote tracks, for the same reason as favorites.
+    public var recentRemoteTracks: [Track]
+    /// Snapshots of remote tracks placed in playlists. Playlists store IDs,
+    /// and remote tracks have no local entry to resolve artwork or playback
+    /// from after a relaunch or a library rescan.
+    public var playlistRemoteTracks: [Track]
+    /// Snapshots of tracks downloaded for offline playback, newest first.
+    /// The Downloads tab lists these after verifying the cache file exists.
+    public var downloadedRemoteTracks: [Track]
     public var trackOverrides: [String: TrackOverride]
     public var albumOverrides: [String: AlbumOverride]
     public var artistOverrides: [String: ArtistOverride]
@@ -25,6 +37,10 @@ public struct PersistedAppState: Codable, Sendable {
         playlists: [Playlist] = [],
         recents: [String] = [],
         favoriteTrackIds: [String] = [],
+        favoriteRemoteTracks: [Track] = [],
+        recentRemoteTracks: [Track] = [],
+        playlistRemoteTracks: [Track] = [],
+        downloadedRemoteTracks: [Track] = [],
         trackOverrides: [String: TrackOverride] = [:],
         albumOverrides: [String: AlbumOverride] = [:],
         artistOverrides: [String: ArtistOverride] = [:],
@@ -44,6 +60,10 @@ public struct PersistedAppState: Codable, Sendable {
         self.playlists = playlists
         self.recents = recents
         self.favoriteTrackIds = favoriteTrackIds
+        self.favoriteRemoteTracks = favoriteRemoteTracks
+        self.recentRemoteTracks = recentRemoteTracks
+        self.playlistRemoteTracks = playlistRemoteTracks
+        self.downloadedRemoteTracks = downloadedRemoteTracks
         self.trackOverrides = trackOverrides
         self.albumOverrides = albumOverrides
         self.artistOverrides = artistOverrides
@@ -65,6 +85,10 @@ public struct PersistedAppState: Codable, Sendable {
         case playlists
         case recents
         case favoriteTrackIds
+        case favoriteRemoteTracks
+        case recentRemoteTracks
+        case playlistRemoteTracks
+        case downloadedRemoteTracks
         case trackOverrides
         case albumOverrides
         case artistOverrides
@@ -88,6 +112,10 @@ public struct PersistedAppState: Codable, Sendable {
         self.playlists = try container.decodeIfPresent([Playlist].self, forKey: .playlists) ?? []
         self.recents = try container.decodeIfPresent([String].self, forKey: .recents) ?? []
         self.favoriteTrackIds = try container.decodeIfPresent([String].self, forKey: .favoriteTrackIds) ?? []
+        self.favoriteRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .favoriteRemoteTracks) ?? []
+        self.recentRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .recentRemoteTracks) ?? []
+        self.playlistRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .playlistRemoteTracks) ?? []
+        self.downloadedRemoteTracks = try container.decodeIfPresent([Track].self, forKey: .downloadedRemoteTracks) ?? []
         self.trackOverrides = try container.decodeIfPresent([String: TrackOverride].self, forKey: .trackOverrides) ?? [:]
         self.albumOverrides = try container.decodeIfPresent([String: AlbumOverride].self, forKey: .albumOverrides) ?? [:]
         self.artistOverrides = try container.decodeIfPresent([String: ArtistOverride].self, forKey: .artistOverrides) ?? [:]

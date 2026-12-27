@@ -31,9 +31,25 @@ public enum ArtworkPaletteExtractor {
         }
         cacheLock.unlock()
 
-        guard let uiImage = UIImage(contentsOfFile: path),
-              let cgImage = uiImage.cgImage
-        else {
+        guard let uiImage = UIImage(contentsOfFile: path) else {
+            return .emeraldDefault
+        }
+        return palette(from: uiImage, cacheKey: path)
+    }
+
+    /// Palette for an already-decoded image (downloaded remote covers).
+    public static func extract(from image: UIImage, cacheKey: String) -> ArtworkPalette {
+        cacheLock.lock()
+        if let cached = paletteCache[cacheKey] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        return palette(from: image, cacheKey: cacheKey)
+    }
+
+    private static func palette(from uiImage: UIImage, cacheKey: String) -> ArtworkPalette {
+        guard let cgImage = uiImage.cgImage else {
             return .emeraldDefault
         }
 
@@ -64,7 +80,7 @@ public enum ArtworkPaletteExtractor {
         if paletteCache.count > 256 {
             paletteCache.removeAll(keepingCapacity: true)
         }
-        paletteCache[path] = extracted
+        paletteCache[cacheKey] = extracted
         cacheLock.unlock()
         return extracted
     }

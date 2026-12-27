@@ -416,89 +416,80 @@ public struct LiquidGlassThumblessSlider: View {
 /// Reference instant for the aura shader clock, so float uniforms keep sub-frame precision.
 private let liquidAuraEpoch = Date.timeIntervalSinceReferenceDate
 
-/// Hardware-accelerated native SwiftUI Aurora Mesh backdrop that breathes with the active track's artwork palette
-/// and reacts smoothly to real-time audio characteristics (Bass, Mid, High, and Overall energy).
+/// Calm ambient wash behind app content: artwork palette pooled at the top
+/// of the screen and fading into the theme ground. No motion on static surfaces.
 public struct LiquidAuraBackgroundView: View {
     public let theme: SnoozyThemeColors
     public let palette: ArtworkPalette
     public let preferences: SnoozyPreferences
-    public let isImmersivePlayer: Bool
-    public let audioLevels: AudioReactiveLevels
-    private let liveLevels: (() -> AudioReactiveLevels)?
 
     public init(
         theme: SnoozyThemeColors,
         palette: ArtworkPalette,
-        preferences: SnoozyPreferences,
-        isImmersivePlayer: Bool = false,
-        audioLevels: AudioReactiveLevels = .zero,
-        liveLevels: (() -> AudioReactiveLevels)? = nil
+        preferences: SnoozyPreferences
     ) {
         self.theme = theme
         self.palette = palette
         self.preferences = preferences
-        self.isImmersivePlayer = isImmersivePlayer
-        self.audioLevels = audioLevels
-        self.liveLevels = liveLevels
     }
 
     public var body: some View {
         if !preferences.auraBackdropEnabled || preferences.glassMode == .reduceTransparency {
             theme.background.ignoresSafeArea()
         } else {
-            // Only the immersive player reacts to live audio. Static surfaces render one calm frame.
-            let reactiveActive = isImmersivePlayer
-                && preferences.audioReactiveAuraEnabled
-                && preferences.motionMode != .reduced
-            let snapshot = reactiveActive ? audioLevels : .zero
-
-            if isImmersivePlayer && preferences.motionMode != .reduced {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
-                    let levels = reactiveActive ? (liveLevels?() ?? snapshot) : .zero
-                    auraField(
-                        time: timeline.date.timeIntervalSinceReferenceDate - liquidAuraEpoch,
-                        intensity: intensity(for: levels),
-                        levels: levels
-                    )
-                }
-            } else {
-                auraField(time: 0.0, intensity: intensity(for: snapshot), levels: snapshot)
-            }
+            auraField(intensity: intensity)
         }
     }
 
-    private func intensity(for levels: AudioReactiveLevels) -> Double {
-        let base = isImmersivePlayer
-            ? max(0.76, preferences.auraBackdropIntensity)
-            : min(0.26, preferences.auraBackdropIntensity * 0.28)
-        return isImmersivePlayer
-            ? min(1.0, base + levels.overall * 0.24)
-            : min(0.32, base + levels.overall * 0.08)
+    /// Static surfaces never carry live audio levels; the reactive aura lives
+    /// on the now-playing screen through `ArtworkAuraView`.
+    private var intensity: Double {
+        let user = min(1.0, max(0.0, preferences.auraBackdropIntensity))
+        return min(0.5, user * 0.5)
     }
 
-    private func auraField(time: Double, intensity: Double, levels: AudioReactiveLevels) -> some View {
+    private func auraField(intensity: Double) -> some View {
         GeometryReader { proxy in
             let w = max(1.0, proxy.size.width)
             let h = max(1.0, proxy.size.height)
+            let glowRadius = max(w, h) * 0.95
 
-            Rectangle()
-                .fill(theme.background)
-                .frame(width: w, height: h)
-                .colorEffect(
-                    ShaderLibrary.liquidAuraBackdrop(
-                        .float2(Float(w), Float(h)),
-                        .float(Float(time)),
-                        .float(Float(intensity)),
-                        .float(isImmersivePlayer ? 0.36 : 0.42),
-                        .float(Float(levels.bass)),
-                        .float(Float(levels.mid)),
-                        .float(Float(levels.high)),
-                        .float(Float(levels.overall)),
-                        .color(palette.primary),
-                        .color(palette.secondary),
-                        .color(palette.tertiary)
-                    )
+            ZStack {
+                theme.background
+
+                // Ambient light pooled near the top, fading to clear by the
+                // edges so content sits on the flat theme ground.
+                RadialGradient(
+                    stops: [
+                        .init(color: palette.primary.opacity(0.34 * intensity), location: 0.0),
+                        .init(color: palette.primary.opacity(0.12 * intensity), location: 0.55),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.30),
+                    startRadius: 0,
+                    endRadius: glowRadius
                 )
+
+                RadialGradient(
+                    stops: [
+                        .init(color: palette.secondary.opacity(0.16 * intensity), location: 0.0),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    center: UnitPoint(x: 0.85, y: 0.08),
+                    startRadius: 0,
+                    endRadius: glowRadius * 0.55
+                )
+
+                // Grounds the bottom of the screen so floating chrome keeps contrast.
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        theme.background.opacity(0.85)
+                    ],
+                    startPoint: .init(x: 0.5, y: 0.45),
+                    endPoint: .init(x: 0.5, y: 1.0)
+                )
+            }
         }
         .ignoresSafeArea()
     }
@@ -560,100 +551,51 @@ public struct ArtworkAuraView: View {
     }
 
     private func aura(time: Double, levels: AudioReactiveLevels) -> some View {
-        let bass = levels.bass
-        let mid = levels.mid
-        let high = levels.high
         let energy = levels.overall
-        let peak = max(0.0, energy - 0.58) / 0.42
-        let breath = (sin(time * 0.52) + 1.0) * 0.5
-        let driftX = sin(time * 0.21) * size * 0.020
-        let driftY = cos(time * 0.17) * size * 0.016
-        let shimmer = sin(time * 1.85)
-        let liveScale = 1.0 + bass * 0.055 + mid * 0.012 + energy * 0.018 + peak * 0.028 + breath * 0.014
-        let stateScale: CGFloat = isPlaying ? 1.015 : 0.88
         let baseAlpha = min(1.0, max(0.0, intensity))
-        let liveAlpha = (isPlaying ? 1.0 : 0.62) * (0.86 + energy * 0.18 + peak * 0.10 + breath * 0.04)
+        // Gains sized to be visible: overall energy drives the pool's
+        // brightness/size, bass its swell, high its inner shimmer below.
+        let liveAlpha = (isPlaying ? 1.0 : 0.65) * (0.62 + energy * 0.55)
+        let liveScale = 1.0 + energy * 0.10 + levels.bass * 0.05
+        let stateScale: CGFloat = isPlaying ? 1.0 : 0.9
 
+        // One pool of light centered behind the cover. The wide layer keeps
+        // the falloff ambient instead of reading as a ring or a hard halo.
         return ZStack {
             Circle()
                 .fill(
                     RadialGradient(
                         stops: [
-                            .init(color: palette.primary.opacity(0.52), location: 0.0),
-                            .init(color: palette.primary.opacity(0.36), location: 0.40),
-                            .init(color: palette.primary.opacity(0.14), location: 0.68),
-                            .init(color: .clear, location: 0.92)
+                            .init(color: palette.primary.opacity(0.20), location: 0.0),
+                            .init(color: palette.primary.opacity(0.08), location: 0.55),
+                            .init(color: .clear, location: 1.0)
                         ],
                         center: .center,
                         startRadius: 0,
-                        endRadius: size * 0.86
+                        endRadius: size * 0.95
                     )
                 )
-                .frame(width: size * 1.72, height: size * 1.72)
-                .offset(x: driftX, y: driftY)
+                .frame(width: size * 1.9, height: size * 1.9)
 
             Circle()
                 .fill(
                     RadialGradient(
                         stops: [
-                            .init(color: palette.secondary.opacity(0.44), location: 0.0),
-                            .init(color: palette.secondary.opacity(0.24), location: 0.46),
-                            .init(color: .clear, location: 0.88)
+                            .init(color: palette.primary.opacity(0.42 * (0.72 + levels.high * 0.55)), location: 0.0),
+                            .init(color: palette.secondary.opacity(0.20 * (0.72 + levels.mid * 0.45)), location: 0.45),
+                            .init(color: palette.tertiary.opacity(0.07), location: 0.72),
+                            .init(color: .clear, location: 1.0)
                         ],
                         center: .center,
                         startRadius: 0,
-                        endRadius: size * 0.62
+                        endRadius: size * 0.72
                     )
                 )
-                .frame(width: size * 1.24, height: size * 1.24)
-                .offset(
-                    x: -size * 0.13 + driftX * 0.7 - driftY * 0.35,
-                    y: -size * 0.10 + driftY * 0.7 + driftX * 0.25
-                )
-                .scaleEffect(1.0 + mid * 0.03)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        stops: [
-                            .init(color: palette.tertiary.opacity(0.38), location: 0.0),
-                            .init(color: palette.tertiary.opacity(0.18), location: 0.52),
-                            .init(color: .clear, location: 0.90)
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: size * 0.68
-                    )
-                )
-                .frame(width: size * 1.34, height: size * 1.34)
-                .offset(
-                    x: size * 0.14 - driftX * 0.6 + shimmer * high * size * 0.010,
-                    y: size * 0.11 - driftY * 0.6 - shimmer * high * size * 0.008
-                )
-                .scaleEffect(1.0 + high * 0.025)
-                .opacity(0.92 + high * 0.10 + shimmer * high * 0.04)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        stops: [
-                            .init(color: palette.primary.opacity(0.22), location: 0.0),
-                            .init(color: palette.secondary.opacity(0.10), location: 0.58),
-                            .init(color: .clear, location: 0.94)
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: size * 0.54
-                    )
-                )
-                .frame(width: size * 1.06, height: size * 1.06)
-                .scaleEffect(1.0 + peak * 0.04)
+                .frame(width: size * 1.44, height: size * 1.44)
+                .scaleEffect(1.0 + levels.high * 0.10 + levels.mid * 0.04)
         }
-        .compositingGroup()
-        .blur(radius: size * 0.14)
         .scaleEffect(stateScale * liveScale)
-        .opacity(baseAlpha * liveAlpha)
-        .blendMode(.plusLighter)
+        .opacity(min(1.0, baseAlpha * liveAlpha))
     }
 }
 

@@ -1,8 +1,10 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct SettingsScreen: View {
     @ObservedObject public var repository: LibraryRepository
     @ObservedObject public var playback: PlaybackController
+    @ObservedObject public var streaming: StreamingService
     public let theme: SnoozyThemeColors
     public let onImportFiles: () -> Void
     public let onImportFolder: () -> Void
@@ -10,6 +12,9 @@ public struct SettingsScreen: View {
     @State private var showClearHistoryAlert: Bool = false
     @State private var showErrorLogSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var showClearStreamCacheAlert: Bool = false
+    @State private var exportURL: URL?
+    @State private var showTransferImporter: Bool = false
     @State private var crossfadeDraft: Double? = nil
     @Environment(\.snoozyLayout) private var layout
 
@@ -17,28 +22,34 @@ public struct SettingsScreen: View {
 
     public var body: some View {
         let prefs = repository.preferences
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Settings")
-                        .font(SnoozyTypography.display(layout.headerTitleSize))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("Settings")
+                            .font(SnoozyTypography.display(layout.headerTitleSize))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
 
-                    Spacer()
+                        Spacer()
+                    }
+
+                    jumpBar(proxy: proxy)
+
+                    playbackSection(prefs: prefs).id(SettingsJump.playback)
+                    streamingSection(prefs: prefs).id(SettingsJump.online)
+                    librarySection(prefs: prefs).id(SettingsJump.library)
+                    appearanceSection(prefs: prefs).id(SettingsJump.look)
+                    audioAndEffectsSection(prefs: prefs).id(SettingsJump.sound)
+                    storageSection(prefs: prefs).id(SettingsJump.storage)
+                    aboutSection(prefs: prefs).id(SettingsJump.about)
                 }
-
-                playbackSection(prefs: prefs)
-                librarySection(prefs: prefs)
-                appearanceSection(prefs: prefs)
-                audioAndEffectsSection(prefs: prefs)
-                storageSection(prefs: prefs)
-                aboutSection(prefs: prefs)
+                .padding(.horizontal, layout.horizontalPadding)
+                .padding(.top, layout.isLandscape ? 8 : 10)
+                .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
             }
-            .padding(.horizontal, layout.horizontalPadding)
-            .padding(.top, layout.isLandscape ? 8 : 10)
-            .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
+            .snoozyNoBounce()
         }
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear Listening History?", isPresented: $showClearHistoryAlert) {
@@ -62,6 +73,66 @@ public struct SettingsScreen: View {
                 playback: playback,
                 theme: theme
             )
+        }
+        .fileImporter(isPresented: $showTransferImporter, allowedContentTypes: [.json]) { result in
+            importTransferFile(result: result)
+        }
+        .alert("Clear Stream Cache?", isPresented: $showClearStreamCacheAlert) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear", role: .destructive) {
+                streaming.clearStreamCache()
+            }
+        } message: {
+            Text("Removes downloaded online tracks. Your local library and saved playlists are untouched.")
+        }
+        .task {
+            streaming.refreshCacheSize()
+        }
+    }
+
+    private enum SettingsJump: String, CaseIterable, Identifiable {
+        case playback, online, library, look, sound, storage, about
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .playback: return "Playback"
+            case .online: return "Online"
+            case .library: return "Library"
+            case .look: return "Look"
+            case .sound: return "Sound"
+            case .storage: return "Storage"
+            case .about: return "About"
+            }
+        }
+    }
+
+    private func jumpBar(proxy: ScrollViewProxy) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SettingsJump.allCases) { jump in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(jump, anchor: .top)
+                        }
+                    } label: {
+                        Text(jump.title)
+                            .font(SnoozyTypography.caption(12, bold: true))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule(style: .continuous).fill(theme.surfaceRaised))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(theme.inkFaint.opacity(0.18), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Jumps to the \(jump.title) settings")
+                }
+            }
+            .padding(.horizontal, 1)
         }
     }
 
@@ -242,7 +313,233 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 2. Library
+    // MARK: - 2. Streaming
+
+    private func streamingSection(prefs: SnoozyPreferences) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Streaming", icon: "antenna.radiowaves.left.and.right")
+
+            SnoozyGroupedCard(theme: theme, preferences: prefs) {
+                streamingToggle(
+                    title: "YouTube Music",
+                    subtitle: "Free full tracks. No account, no API key, no ads.",
+                    isOn: Binding(
+                        get: { prefs.youtubeEnabled },
+                        set: { enabled in repository.updatePreferences { $0.youtubeEnabled = enabled } }
+                    )
+                )
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Explicit Content")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text("Filters online results only. Your local files stay untouched.")
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(ExplicitContentFilter.allCases, id: \.self) { filter in
+                            Button {
+                                repository.updatePreferences { $0.explicitContentFilter = filter }
+                            } label: {
+                                HStack {
+                                    Text(filter.label)
+                                    if prefs.explicitContentFilter == filter {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(prefs.explicitContentFilter.label)
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream Quality")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text(prefs.streamQuality.summary)
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(StreamQualityPreference.allCases, id: \.self) { quality in
+                            Button {
+                                repository.updatePreferences { $0.streamQuality = quality }
+                            } label: {
+                                HStack {
+                                    Text(quality.label)
+                                    if prefs.streamQuality == quality {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(prefs.streamQuality.label)
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream Cache")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.ink)
+                        Text(cacheSizeLabel(streaming.cacheSizeBytes))
+                            .font(SnoozyTypography.caption(11))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    Spacer()
+                    Menu {
+                        ForEach([256, 512, 1024, 2048], id: \.self) { megabytes in
+                            Button {
+                                repository.updatePreferences { $0.streamCacheLimitMB = megabytes }
+                                streaming.applyCacheLimit()
+                            } label: {
+                                HStack {
+                                    Text("\(megabytes) MB")
+                                    if prefs.streamCacheLimitMB == megabytes {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(prefs.streamCacheLimitMB) MB")
+                                .font(SnoozyTypography.body(14, bold: true))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 58)
+
+                rowDivider
+
+                Button {
+                    showClearStreamCacheAlert = true
+                } label: {
+                    HStack {
+                        Text("Clear Stream Cache")
+                            .font(SnoozyTypography.body(15, bold: true))
+                            .foregroundStyle(theme.danger)
+                        Spacer()
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(theme.danger)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("YouTube Music tracks stream online in Snoozy. Downloading is optional: use Download for Offline on a song, artist, or playlist to save it in the stream cache for offline playback.")
+                .font(SnoozyTypography.caption(11))
+                .foregroundStyle(theme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func streamingToggle(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(SnoozyTypography.body(15, bold: true))
+                    .foregroundStyle(theme.ink)
+                Text(subtitle)
+                    .font(SnoozyTypography.caption(11))
+                    .foregroundStyle(theme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(theme.accent)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 58)
+    }
+
+    private func cacheSizeLabel(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func exportLibraryFile() {
+        let transfer = repository.exportLibraryTransfer()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(transfer) else {
+            repository.bannerMessage = "Export failed: could not encode your library."
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SnoozyLibrary.json")
+        do {
+            try data.write(to: url, options: .atomic)
+            exportURL = url
+            repository.bannerMessage = "Library export ready to share."
+        } catch {
+            repository.bannerMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importTransferFile(result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            repository.bannerMessage = "Import failed: \(error.localizedDescription)"
+        case .success(let url):
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessing {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            guard let data = try? Data(contentsOf: url),
+                  let transfer = try? JSONDecoder().decode(LibraryTransfer.self, from: data)
+            else {
+                repository.bannerMessage = "Import failed: not a Snoozy library file."
+                return
+            }
+            _ = repository.importLibraryTransfer(transfer)
+            // Imported download records bypass StreamingService, so pin
+            // their cache files before any later prune can run.
+            streaming.refreshPinnedCacheKeys()
+        }
+    }
+
+    // MARK: - 3. Library
 
     private func librarySection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -278,6 +575,39 @@ public struct SettingsScreen: View {
                     }
                 }
                 .padding(12)
+
+                HStack(spacing: 8) {
+                    LiquidGlassButton(
+                        title: "Export Library",
+                        systemImage: "square.and.arrow.up",
+                        expandsFullWidth: true,
+                        theme: theme,
+                        preferences: prefs
+                    ) {
+                        exportLibraryFile()
+                    }
+                    LiquidGlassButton(
+                        title: "Import Library",
+                        systemImage: "square.and.arrow.down",
+                        expandsFullWidth: true,
+                        theme: theme,
+                        preferences: prefs
+                    ) {
+                        showTransferImporter = true
+                    }
+                }
+                .padding(.horizontal, 12)
+
+                if let exportURL {
+                    ShareLink(item: exportURL) {
+                        Label("Share Exported Library", systemImage: "square.and.arrow.up")
+                            .font(SnoozyTypography.body(14, bold: true))
+                            .foregroundStyle(theme.accent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+                }
 
                 rowDivider
 
@@ -427,7 +757,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 3. Appearance
+    // MARK: - 4. Appearance
 
     private func appearanceSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -519,7 +849,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 4. Audio & Effects
+    // MARK: - 5. Audio & Effects
 
     private func audioAndEffectsSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -608,7 +938,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 5. Storage
+    // MARK: - 6. Storage
 
     private func storageSection(prefs: SnoozyPreferences) -> some View {
         let totalListeningSeconds = repository.listeningSessions.reduce(Int64(0)) { $0 + $1.durationSeconds }
@@ -645,7 +975,7 @@ public struct SettingsScreen: View {
         }
     }
 
-    // MARK: - 6. About Snoozy
+    // MARK: - 7. About Snoozy
 
     private func aboutSection(prefs: SnoozyPreferences) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -657,7 +987,7 @@ public struct SettingsScreen: View {
                     value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.4.1",
                     showDivider: false
                 )
-                statRow(label: "Mode", value: "100% Offline Local Player", showDivider: true)
+                statRow(label: "Mode", value: "Local Library + Free Streaming", showDivider: true)
 
                 rowDivider
 

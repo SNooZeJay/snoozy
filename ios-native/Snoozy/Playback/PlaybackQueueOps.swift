@@ -60,6 +60,36 @@ public enum PlaybackQueueOps {
         )
     }
 
+    /// Index of the active track after a play-next insertion/removal. Pure
+    /// index math: searching by ID picks the wrong slot when a queue holds
+    /// the same track twice.
+    public static func activeIndexAfterPlayNext(
+        currentIndex: Int,
+        mutation: PlayNextMutation
+    ) -> Int {
+        guard mutation.insertIndex >= 0, currentIndex >= 0 else { return currentIndex }
+        var idx = currentIndex
+        if mutation.removeIndex >= 0 && mutation.removeIndex < idx {
+            idx -= 1
+        }
+        if mutation.insertIndex <= idx {
+            idx += 1
+        }
+        return idx
+    }
+
+    /// Index of the active track after a queue move.
+    public static func activeIndexAfterMove(
+        currentIndex: Int,
+        from: Int,
+        to: Int
+    ) -> Int {
+        if currentIndex == from { return to }
+        if from < currentIndex && to >= currentIndex { return currentIndex - 1 }
+        if from > currentIndex && to <= currentIndex { return currentIndex + 1 }
+        return currentIndex
+    }
+
     public static func clampPlaybackSpeed(_ value: Double) -> Double {
         guard value.isFinite else { return 1.0 }
         return min(maxSpeed, max(minSpeed, value))
