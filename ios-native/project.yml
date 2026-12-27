@@ -38,8 +38,7 @@ targets:
             CFBundleIconName: AppIcon
         LSRequiresIPhoneOS: true
         UILaunchScreen:
-          UIColorName: ""
-          UIImageName: ""
+          UIColorName: "LaunchBackground"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
