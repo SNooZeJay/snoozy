@@ -276,26 +276,34 @@ public final class StreamCache: @unchecked Sendable {
         ) else { return }
 
         // Pinned files and the just-downloaded keepURL are never candidates,
-        // but their bytes still count toward the total, so the loop below
+        // but their bytes still count toward the total, so the plan below
         // deletes only unpinned files and stops when none remain.
-        var files: [(url: URL, size: Int64, modified: Date)] = entries.compactMap { url in
-            guard url != keepURL,
-                  !pinned.contains(url.deletingPathExtension().lastPathComponent),
-                  let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            else { return nil }
-            return (url, Int64(values.fileSize ?? 0), values.contentModificationDate ?? .distantPast)
+        var urlsByKey: [String: [URL]] = [:]
+        var rows: [StreamCachePrune.Entry] = []
+        for url in entries {
+            guard let values = try? url.resourceValues(
+                forKeys: [.fileSizeKey, .contentModificationDateKey]
+            ) else { continue }
+            let key = url.deletingPathExtension().lastPathComponent
+            urlsByKey[key, default: []].append(url)
+            rows.append(
+                StreamCachePrune.Entry(
+                    key: key,
+                    size: Int64(values.fileSize ?? 0),
+                    modified: values.contentModificationDate ?? .distantPast
+                )
+            )
         }
 
-        var total = entries.reduce(Int64(0)) { total, url in
-            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        }
-
-        guard total > limit else { return }
-        files.sort { $0.modified < $1.modified }
-        for file in files {
-            guard total > limit else { break }
-            if (try? fileManager.removeItem(at: file.url)) != nil {
-                total -= file.size
+        let doomed = StreamCachePrune.keysToDelete(
+            entries: rows,
+            limit: limit,
+            keeping: keepURL?.deletingPathExtension().lastPathComponent,
+            pinned: pinned
+        )
+        for key in doomed {
+            for url in urlsByKey[key] ?? [] {
+                try? fileManager.removeItem(at: url)
             }
         }
     }
@@ -327,5 +335,39 @@ public final class StreamCache: @unchecked Sendable {
             let known: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aiff", "aif", "caf", "ogg"]
             return known.contains(ext) ? ext : "audio"
         }
+    }
+}
+
+/// Pure pruning rule, separated from the file system so the ordering and the
+/// pin guarantee can be tested without writing hundreds of megabytes.
+enum StreamCachePrune {
+    struct Entry: Equatable {
+        let key: String
+        let size: Int64
+        let modified: Date
+    }
+
+    /// Oldest first, never the pinned keys, never the file just written.
+    static func keysToDelete(
+        entries: [Entry],
+        limit: Int64,
+        keeping: String?,
+        pinned: Set<String>
+    ) -> [String] {
+        let total = entries.reduce(Int64(0)) { $0 + $1.size }
+        guard total > limit else { return [] }
+
+        let candidates = entries
+            .filter { $0.key != keeping && !pinned.contains($0.key) }
+            .sorted { $0.modified < $1.modified }
+
+        var running = total
+        var doomed: [String] = []
+        for candidate in candidates {
+            guard running > limit else { break }
+            running -= candidate.size
+            doomed.append(candidate.key)
+        }
+        return doomed
     }
 }

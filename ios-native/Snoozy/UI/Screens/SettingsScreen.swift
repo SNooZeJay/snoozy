@@ -22,31 +22,35 @@ public struct SettingsScreen: View {
 
     public var body: some View {
         let prefs = repository.preferences
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Settings")
-                        .font(SnoozyTypography.display(layout.headerTitleSize))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("Settings")
+                            .font(SnoozyTypography.display(layout.headerTitleSize))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
 
-                    Spacer()
+                        Spacer()
+                    }
+
+                    jumpBar(proxy: proxy)
+
+                    playbackSection(prefs: prefs).id(SettingsJump.playback)
+                    streamingSection(prefs: prefs).id(SettingsJump.online)
+                    librarySection(prefs: prefs).id(SettingsJump.library)
+                    appearanceSection(prefs: prefs).id(SettingsJump.look)
+                    audioAndEffectsSection(prefs: prefs).id(SettingsJump.sound)
+                    storageSection(prefs: prefs).id(SettingsJump.storage)
+                    aboutSection(prefs: prefs).id(SettingsJump.about)
                 }
-
-                playbackSection(prefs: prefs)
-                streamingSection(prefs: prefs)
-                librarySection(prefs: prefs)
-                appearanceSection(prefs: prefs)
-                audioAndEffectsSection(prefs: prefs)
-                storageSection(prefs: prefs)
-                aboutSection(prefs: prefs)
+                .padding(.horizontal, layout.horizontalPadding)
+                .padding(.top, layout.isLandscape ? 8 : 10)
+                .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
             }
-            .padding(.horizontal, layout.horizontalPadding)
-            .padding(.top, layout.isLandscape ? 8 : 10)
-            .padding(.bottom, layout.scrollBottomPadding(hasMiniPlayer: playback.activeTrack != nil))
+            .snoozyNoBounce()
         }
-        .snoozyNoBounce()
         .toolbar(.hidden, for: .navigationBar)
         .alert("Clear Listening History?", isPresented: $showClearHistoryAlert) {
             Button("Cancel", role: .cancel) {}
@@ -83,6 +87,52 @@ public struct SettingsScreen: View {
         }
         .task {
             streaming.refreshCacheSize()
+        }
+    }
+
+    private enum SettingsJump: String, CaseIterable, Identifiable {
+        case playback, online, library, look, sound, storage, about
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .playback: return "Playback"
+            case .online: return "Online"
+            case .library: return "Library"
+            case .look: return "Look"
+            case .sound: return "Sound"
+            case .storage: return "Storage"
+            case .about: return "About"
+            }
+        }
+    }
+
+    private func jumpBar(proxy: ScrollViewProxy) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SettingsJump.allCases) { jump in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(jump, anchor: .top)
+                        }
+                    } label: {
+                        Text(jump.title)
+                            .font(SnoozyTypography.caption(12, bold: true))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule(style: .continuous).fill(theme.surfaceRaised))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(theme.inkFaint.opacity(0.18), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Jumps to the \(jump.title) settings")
+                }
+            }
+            .padding(.horizontal, 1)
         }
     }
 

@@ -139,8 +139,7 @@ public struct RootScaffoldView: View {
                 LiquidAuraBackgroundView(
                     theme: theme,
                     palette: playback.activePalette,
-                    preferences: repository.preferences,
-                    audioLevels: playback.audioLevels
+                    preferences: repository.preferences
                 )
 
                 NavigationStack(path: $navPath) {

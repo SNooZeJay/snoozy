@@ -7,6 +7,7 @@ public struct SnoozyApp: App {
     @StateObject private var playback: PlaybackController
     @StateObject private var streaming: StreamingService
     @State private var foregroundScanThrottle = ForegroundScanThrottle()
+    @State private var isSplashVisible: Bool = true
     @Environment(\.scenePhase) private var scenePhase
 
     public init() {
@@ -42,28 +43,56 @@ public struct SnoozyApp: App {
 
     public var body: some Scene {
         WindowGroup {
-            RootScaffoldView(repository: repository, playback: playback, streaming: streaming)
-                .task {
+            ZStack {
+                RootScaffoldView(repository: repository, playback: playback, streaming: streaming)
+
+                if isSplashVisible {
+                    SnoozySplashView()
+                        .transition(.opacity)
+                        .zIndex(1)
+                        .task {
+                            // A stalled first scan must never trap the user behind the splash.
+                            try? await Task.sleep(for: .seconds(2.4))
+                            dismissSplash()
+                        }
+                }
+            }
+            .task {
+                let startedAt = Date()
+                await repository.scanLibrary()
+                foregroundScanThrottle.recordScan(at: .now)
+                playback.restoreColdStartIfNeeded()
+                if playback.activeTrack == nil, let first = repository.recentTracks.first ?? repository.sortedSongs.first {
+                    playback.prepareInitialTrackIfNeeded(first, queue: repository.sortedSongs)
+                }
+                let elapsed = Date().timeIntervalSince(startedAt)
+                if elapsed < Self.splashFloorSeconds {
+                    try? await Task.sleep(for: .milliseconds(Int((Self.splashFloorSeconds - elapsed) * 1000)))
+                }
+                dismissSplash()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard newPhase == .active, foregroundScanThrottle.shouldScan(at: .now) else { return }
+                foregroundScanThrottle.recordScan(at: .now)
+                Task {
                     await repository.scanLibrary()
-                    foregroundScanThrottle.recordScan(at: .now)
                     playback.restoreColdStartIfNeeded()
-                    if playback.activeTrack == nil, let first = repository.recentTracks.first ?? repository.sortedSongs.first {
-                        playback.prepareInitialTrackIfNeeded(first, queue: repository.sortedSongs)
-                    }
                 }
-                .onChange(of: scenePhase) { _, newPhase in
-                    guard newPhase == .active, foregroundScanThrottle.shouldScan(at: .now) else { return }
-                    foregroundScanThrottle.recordScan(at: .now)
-                    Task {
-                        await repository.scanLibrary()
-                        playback.restoreColdStartIfNeeded()
-                    }
+            }
+            .onOpenURL { url in
+                Task {
+                    await repository.importFiles(from: [url])
                 }
-                .onOpenURL { url in
-                    Task {
-                        await repository.importFiles(from: [url])
-                    }
-                }
+            }
+        }
+    }
+
+    private static let splashFloorSeconds: Double = 0.9
+
+    private func dismissSplash() {
+        guard isSplashVisible else { return }
+        withAnimation(.easeOut(duration: 0.45)) {
+            isSplashVisible = false
         }
     }
 }

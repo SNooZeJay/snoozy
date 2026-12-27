@@ -13,6 +13,24 @@ This is a native iOS application (SwiftUI, iOS 17+). The Android apps (Expo/Reac
 - On macOS with Xcode, generate the project from ios-native/project.yml and build/test the Snoozy scheme; in CI, dispatch the workflows above instead.
 - The helper scripts that remain are scripts/build-ios-ipa.ps1 (local IPA build on a Mac) and scripts/verify-streaming-fixes.js (live resolver checks; needs Node but is not part of the app build).
 
+## Skills
+
+- Build and ship: snoozy-ios-build, snoozy-ci-verify, snoozy-release-ipa.
+- Core systems: snoozy-architecture, snoozy-persistence, snoozy-playback, snoozy-streaming.
+- Interface: snoozy-design-system.
+- Practice: snoozy-testing-tdd, snoozy-swift-style.
+- Vendored: swiftui-pro (MIT, Paul Hudson), taste-ios-ui (adapted from Taste Skill 2.6, MIT).
+
+Full catalog, licensing, and maintenance rules: `.agents/skills/README.md`.
+
+## Goals and plan
+
+- `docs/GOALS.md` is the definition of done. Read it before proposing work.
+- `docs/FINISH_PLAN.md` is the ordered backlog. One item per branch, one branch per pull request.
+- `python3 automation/snoozy-finish/main.py --check` validates goals, plan, and skills. `--print-prompt` prints the brief for one automated run. See `automation/README.md`.
+
+The generated Sauron block below still lists npm and tsc commands from the removed Expo stack. Ignore those; the skills above and this file are the source of truth.
+
 <!-- sauron:start (managed by Sauron; edit outside this block) -->
 <!--
   AGENTS.md: shared agent instructions standard (https://agents.md).

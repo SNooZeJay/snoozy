@@ -635,25 +635,56 @@ public final class PlaybackController: NSObject, ObservableObject {
         updateNowPlayingInfo()
         streamResolveTask = Task { [weak self] in
             guard let self else { return }
-            do {
-                let remoteURL = try await self.resolveStreamURL(for: track)
-                await MainActor.run {
-                    guard self.remoteLoadID == loadID,
-                          self.activeTrack?.id == track.id
-                    else { return }
-                    self.streamResolveTask = nil
-                    self.startStreamingPlayback(url: remoteURL, track: track, seekTo: seconds, autoPlay: autoPlay)
-                }
-            } catch {
-                await MainActor.run {
-                    guard self.remoteLoadID == loadID else { return }
-                    self.streamResolveTask = nil
-                    self.isBuffering = false
-                    self.isPlaying = false
-                    let msg = "Unable to stream \"\(track.title)\": \(error.localizedDescription)"
-                    self.playbackError = msg
-                    self.repository.logError(category: "StreamCache", message: msg, trackId: track.id)
-                    self.updateNowPlayingInfo()
+            var attempt = 1
+            while true {
+                do {
+                    let remoteURL = try await self.resolveStreamURL(for: track)
+                    await MainActor.run {
+                        guard self.remoteLoadID == loadID,
+                              self.activeTrack?.id == track.id
+                        else { return }
+                        self.streamResolveTask = nil
+                        self.startStreamingPlayback(url: remoteURL, track: track, seekTo: seconds, autoPlay: autoPlay)
+                    }
+                    return
+                } catch {
+                    if Task.isCancelled { return }
+
+                    let canRetry = attempt < StreamRetryPolicy.maxAttempts
+                        && StreamRetryPolicy.isRetryable(error)
+                    if canRetry {
+                        try? await Task.sleep(for: StreamRetryPolicy.delayBeforeRetry(attempt: attempt))
+                        if Task.isCancelled { return }
+                        attempt += 1
+                        continue
+                    }
+
+                    let attemptsUsed = attempt
+                    await MainActor.run {
+                        guard self.remoteLoadID == loadID else { return }
+                        self.streamResolveTask = nil
+                        self.isBuffering = false
+                        self.isPlaying = false
+                        // A download that finished mid-retry is still the best
+                        // outcome, and it is the only one that works offline.
+                        if let cached = self.streamCache?.cachedFileURL(
+                            for: track.streamURL,
+                            identifier: track.onlineCacheKey
+                        ) {
+                            self.playbackError = nil
+                            self.startPlayer(with: cached, track: track, seekTo: seconds, autoPlay: autoPlay)
+                            return
+                        }
+                        let msg = StreamRetryPolicy.userMessage(for: error, isOffline: false)
+                        self.playbackError = msg
+                        self.repository.logError(
+                            category: "StreamCache",
+                            message: "Stream resolution failed after \(attemptsUsed) attempt(s): \(error.localizedDescription)",
+                            trackId: track.id
+                        )
+                        self.updateNowPlayingInfo()
+                    }
+                    return
                 }
             }
         }
