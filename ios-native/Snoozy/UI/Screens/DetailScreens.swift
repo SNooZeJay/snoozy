@@ -884,7 +884,7 @@ public struct OnlineAlbumDetailScreen: View {
                     }
                     .padding(.vertical, 6)
                 } else if songs.isEmpty {
-                    Text("No songs found for this album yet.")
+                    Text("No tracks loaded for this album yet. Retry above, or rescan the library in Settings if the files are on this phone.")
                         .font(SnoozyTypography.footnote(13))
                         .foregroundStyle(theme.inkMuted)
                 }
@@ -1132,7 +1132,7 @@ public struct OnlinePlaylistDetailScreen: View {
                     }
                     .padding(.vertical, 6)
                 } else if songs.isEmpty {
-                    Text("No songs found for this playlist yet.")
+                    Text("This playlist has no playable tracks yet. Add songs from the playlist menu, then retry if it came from an online catalog.")
                         .font(SnoozyTypography.footnote(13))
                         .foregroundStyle(theme.inkMuted)
                 }
