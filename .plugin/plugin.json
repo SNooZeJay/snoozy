@@ -1,0 +1,36 @@
+{
+  "name": "snoozy-finish",
+  "version": "0.1.0",
+  "description": "Advance the Snoozy iOS app by exactly one backlog item per run, with goals, skills, and proof gates.",
+  "automation": {
+    "schema_version": "openhands.automation.plugin.v1",
+    "entrypoint": {
+      "runner": "conversation",
+      "command": "finish"
+    },
+    "runtime": {
+      "agent_profile": {
+        "required": true
+      }
+    },
+    "config_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "default": "SNooZeJay/snoozy"
+        },
+        "base_branch": {
+          "type": "string",
+          "default": "maintenance/v3.4.1-data-safety"
+        }
+      }
+    },
+    "suggested_trigger": {
+      "type": "cron",
+      "schedule": "0 3 * * *",
+      "timezone": "UTC"
+    }
+  }
+}

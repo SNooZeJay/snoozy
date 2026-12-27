@@ -19,8 +19,15 @@ This is a native iOS application (SwiftUI, iOS 17+). The Android apps (Expo/Reac
 - Core systems: snoozy-architecture, snoozy-persistence, snoozy-playback, snoozy-streaming.
 - Interface: snoozy-design-system.
 - Practice: snoozy-testing-tdd, snoozy-swift-style.
+- Vendored: swiftui-pro (MIT, Paul Hudson), taste-ios-ui (adapted from Taste Skill 2.6, MIT).
 
-Full catalog and maintenance rules: `.agents/skills/README.md`.
+Full catalog, licensing, and maintenance rules: `.agents/skills/README.md`.
+
+## Goals and plan
+
+- `docs/GOALS.md` is the definition of done. Read it before proposing work.
+- `docs/FINISH_PLAN.md` is the ordered backlog. One item per branch, one branch per pull request.
+- `python3 automation/snoozy-finish/main.py --check` validates goals, plan, and skills. `--print-prompt` prints the brief for one automated run. See `automation/README.md`.
 
 The generated Sauron block below still lists npm and tsc commands from the removed Expo stack. Ignore those; the skills above and this file are the source of truth.
 
