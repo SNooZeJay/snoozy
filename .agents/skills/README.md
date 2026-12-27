@@ -36,7 +36,7 @@ Step-by-step instructions.
 
 ## Installed Skills
 
-Ten project skills, all prefixed `snoozy-`, in four groups. Each one is loaded on demand, so the descriptions do the routing.
+Ten project skills prefixed `snoozy-`, plus two vendored skills, in five groups. Each one is loaded on demand, so the descriptions do the routing.
 
 ### Build and ship
 
@@ -60,6 +60,23 @@ Ten project skills, all prefixed `snoozy-`, in four groups. Each one is loaded o
 | Skill | Use when |
 | --- | --- |
 | `snoozy-design-system` | Changing any screen, glass surface, theme token, or animation |
+
+### Vendored and adapted
+
+| Skill | Source | Use when |
+| --- | --- | --- |
+| `swiftui-pro` | [twostraws/SwiftUI-Agent-Skill](https://github.com/twostraws/SwiftUI-Agent-Skill), MIT, Paul Hudson | Reviewing SwiftUI for modern API, data flow, navigation, accessibility, and performance. Vendored verbatim with its `references/` folder and LICENSE. |
+| `taste-ios-ui` | Adapted from [Taste Skill 2.6](https://www.tasteskill.dev), MIT, Leonxlnx | Deciding whether a screen reads as designed or as generated, before and after a UI change. The web scripts do not apply; the judgment does. |
+
+Both target newer toolchains than this app (iOS 27 advice in `swiftui-pro`). Check `ios-native/project.yml` for the real deployment target before applying any version specific advice.
+
+### Considered and not installed
+
+| Source | Why not |
+| --- | --- |
+| [dpearson2699/swift-ios-skills](https://github.com/dpearson2699/swift-ios-skills) (98 skills) | PolyForm Perimeter license: source available, not open source, and redistribution into this repository is not clearly permitted. Useful by hand, not by vendoring. |
+| [superagents-lab/xcode27-skills](https://github.com/superagents-lab/xcode27-skills) | No license file, so it cannot be copied here. |
+| [signerlabs/ShipSwift](https://github.com/signerlabs/ShipSwift) | MIT, but its skills are bound to its own component library, which would fight this app's design system. |
 
 ### Practice
 
