@@ -245,8 +245,7 @@ public struct AlbumDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -746,8 +745,7 @@ public struct ArtistDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -925,8 +923,7 @@ public struct OnlineAlbumDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -1174,8 +1171,7 @@ public struct OnlinePlaylistDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -1341,8 +1337,7 @@ public struct GenreDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -1462,8 +1457,7 @@ public struct FolderDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)

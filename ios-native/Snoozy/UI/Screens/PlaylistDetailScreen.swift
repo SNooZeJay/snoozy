@@ -312,8 +312,7 @@ public struct PlaylistDetailScreen: View {
             LiquidAuraBackgroundView(
                 theme: theme,
                 palette: playback.activePalette,
-                preferences: repository.preferences,
-                audioLevels: playback.audioLevels
+                preferences: repository.preferences
             )
         )
         .toolbar(.hidden, for: .navigationBar)

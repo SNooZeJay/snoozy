@@ -422,65 +422,37 @@ public struct LiquidAuraBackgroundView: View {
     public let theme: SnoozyThemeColors
     public let palette: ArtworkPalette
     public let preferences: SnoozyPreferences
-    public let isImmersivePlayer: Bool
-    public let audioLevels: AudioReactiveLevels
-    private let liveLevels: (() -> AudioReactiveLevels)?
 
     public init(
         theme: SnoozyThemeColors,
         palette: ArtworkPalette,
-        preferences: SnoozyPreferences,
-        isImmersivePlayer: Bool = false,
-        audioLevels: AudioReactiveLevels = .zero,
-        liveLevels: (() -> AudioReactiveLevels)? = nil
+        preferences: SnoozyPreferences
     ) {
         self.theme = theme
         self.palette = palette
         self.preferences = preferences
-        self.isImmersivePlayer = isImmersivePlayer
-        self.audioLevels = audioLevels
-        self.liveLevels = liveLevels
     }
 
     public var body: some View {
         if !preferences.auraBackdropEnabled || preferences.glassMode == .reduceTransparency {
             theme.background.ignoresSafeArea()
         } else {
-            // Only the immersive player reacts to live audio. Static surfaces render one calm frame.
-            let reactiveActive = isImmersivePlayer
-                && preferences.audioReactiveAuraEnabled
-                && preferences.motionMode != .reduced
-            let snapshot = reactiveActive ? audioLevels : .zero
-
-            if isImmersivePlayer && preferences.motionMode != .reduced {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
-                    let levels = reactiveActive ? (liveLevels?() ?? snapshot) : .zero
-                    auraField(
-                        time: timeline.date.timeIntervalSinceReferenceDate - liquidAuraEpoch,
-                        intensity: intensity(for: levels),
-                        levels: levels
-                    )
-                }
-            } else {
-                auraField(time: 0.0, intensity: intensity(for: snapshot), levels: snapshot)
-            }
+            auraField(intensity: intensity)
         }
     }
 
-    private func intensity(for levels: AudioReactiveLevels) -> Double {
+    /// Static surfaces never carry live audio levels; the reactive aura lives
+    /// on the now-playing screen through `ArtworkAuraView`.
+    private var intensity: Double {
         let user = min(1.0, max(0.0, preferences.auraBackdropIntensity))
-        return isImmersivePlayer
-            ? min(1.0, 0.35 + user * 0.45 + levels.overall * 0.30)
-            : min(0.5, user * 0.5)
+        return min(0.5, user * 0.5)
     }
 
-    private func auraField(time: Double, intensity: Double, levels: AudioReactiveLevels) -> some View {
+    private func auraField(intensity: Double) -> some View {
         GeometryReader { proxy in
             let w = max(1.0, proxy.size.width)
             let h = max(1.0, proxy.size.height)
             let glowRadius = max(w, h) * 0.95
-            let centerY: CGFloat = isImmersivePlayer ? 0.36 : 0.30
-            let liveScale = 1.0 + levels.overall * 0.11 + levels.bass * 0.05
 
             ZStack {
                 theme.background
@@ -493,9 +465,9 @@ public struct LiquidAuraBackgroundView: View {
                         .init(color: palette.primary.opacity(0.12 * intensity), location: 0.55),
                         .init(color: .clear, location: 1.0)
                     ],
-                    center: UnitPoint(x: 0.5, y: centerY),
+                    center: UnitPoint(x: 0.5, y: 0.30),
                     startRadius: 0,
-                    endRadius: glowRadius * liveScale
+                    endRadius: glowRadius
                 )
 
                 RadialGradient(
