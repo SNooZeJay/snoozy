@@ -13,6 +13,17 @@ This is a native iOS application (SwiftUI, iOS 17+). The Android apps (Expo/Reac
 - On macOS with Xcode, generate the project from ios-native/project.yml and build/test the Snoozy scheme; in CI, dispatch the workflows above instead.
 - The helper scripts that remain are scripts/build-ios-ipa.ps1 (local IPA build on a Mac) and scripts/verify-streaming-fixes.js (live resolver checks; needs Node but is not part of the app build).
 
+## Skills
+
+- Build and ship: snoozy-ios-build, snoozy-ci-verify, snoozy-release-ipa.
+- Core systems: snoozy-architecture, snoozy-persistence, snoozy-playback, snoozy-streaming.
+- Interface: snoozy-design-system.
+- Practice: snoozy-testing-tdd, snoozy-swift-style.
+
+Full catalog and maintenance rules: `.agents/skills/README.md`.
+
+The generated Sauron block below still lists npm and tsc commands from the removed Expo stack. Ignore those; the skills above and this file are the source of truth.
+
 <!-- sauron:start (managed by Sauron; edit outside this block) -->
 <!--
   AGENTS.md: shared agent instructions standard (https://agents.md).

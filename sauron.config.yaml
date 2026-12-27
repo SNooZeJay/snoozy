@@ -3,9 +3,9 @@ version: "1.0.0"
 
 project:
   name: "snoozy"
-  description: "Snoozy: Expo React Native mobile music player"
-  language: "typescript" # typescript | python | rust | go | multi
-  framework: "expo" # optional framework hint
+  description: "Snoozy: native SwiftUI local-first iPhone music player"
+  language: "swift" # typescript | python | rust | go | swift | multi
+  framework: "swiftui" # optional framework hint
 
 # The 20 Runtimes Bound by sauron (set true/false per workspace)
 runtimes:
