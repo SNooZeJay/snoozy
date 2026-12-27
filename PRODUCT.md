@@ -6,7 +6,9 @@ iOS (native SwiftUI, deployment target iOS 17)
 
 ## Product truth
 
-Snoozy is a local-first music player for iPhone. It scans audio files stored in the app's Documents folder, reads embedded metadata and artwork, and plays them with a persistent queue, playlists, favorites, synced lyrics, a mini-player, and a full-screen player. Playback continues in the background with Lock Screen and Control Center controls. The app has no streaming backend and does not send library data off the device.
+Snoozy is a local-first music player for iPhone. It scans audio files stored in the app's Documents folder, reads embedded metadata and artwork, and plays them with a persistent queue, playlists, favorites, synced lyrics, a mini-player, and a full-screen player. Playback continues in the background with Lock Screen and Control Center controls.
+
+On top of the local library, Snoozy offers opt-in online playback through the YouTube Music catalog in `Streaming/`, with LRCLib as the lyrics fallback and a size-limited stream cache on the device. That path is optional: with it unused, the app makes no network requests at all beyond what the user explicitly triggered. The library itself, meaning playlists, favorites, recents, overrides, and downloads, never leaves the phone, and the app has no accounts, analytics, or telemetry.
 
 ## Users and context
 
