@@ -26,6 +26,7 @@ public struct SearchScreen: View {
 
     @State private var query: String = ""
     @State private var selectedScope: LocalSearchScope = .all
+    @ObservedObject private var network = NetworkStatus.shared
     @Environment(\.snoozyLayout) private var layout
 
     public init(
@@ -661,6 +662,23 @@ public struct SearchScreen: View {
                     .foregroundStyle(theme.inkMuted)
                     .padding(.horizontal, 4)
             }
+        } else if streaming.anyProviderEnabled, !network.isOnline, !streaming.isSearching, trimmedQuery.count >= 2 {
+            // Offline is not "no results". Say which one it is.
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "wifi.slash")
+                    .foregroundStyle(theme.inkMuted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("You're offline")
+                        .font(SnoozyTypography.footnote(13))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.ink)
+                    Text("Downloaded tracks still play. Online results come back when the connection does.")
+                        .font(SnoozyTypography.footnote(13))
+                        .foregroundStyle(theme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 4)
         } else if !streaming.anyProviderEnabled, trimmedQuery.count >= 2 {
             // An empty online section must say why, not just vanish.
             HStack(spacing: 8) {
