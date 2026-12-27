@@ -7,6 +7,15 @@ description: Verify Snoozy changes on GitHub Actions when no Mac is available. U
 
 The workflows under `.github/workflows/` are the build source of truth. On Linux you cannot run `xcodebuild`, so CI is the only compiler.
 
+## Before you push
+
+Two cheap local checks exist, and both run without a Mac:
+
+1. `python3 scripts/check-swift-syntax.py` parses every Swift file with tree-sitter. It catches broken braces, unclosed strings, and malformed declarations before CI spends twenty minutes finding them. It needs `pip install tree-sitter tree-sitter-swift`.
+2. Pure-logic types can actually be executed on Linux. Copy the type and its test into a scratch SwiftPM package, swap `@testable import Snoozy` for the scratch module, and run `swift test`. This has been done for `StreamRetryPolicy` and `StreamCachePrune`, which is why their rules are testable at all.
+
+Neither replaces CI. Type checking against UIKit, SwiftUI, and AVFoundation only happens on the macOS runner.
+
 ## Workflows
 
 - `ios-tests.yml` runs on every push to any branch and on pull requests. Dispatches are allowed with `workflow_dispatch`.
